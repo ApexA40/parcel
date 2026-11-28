@@ -1,25 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useToast } from "../../components/ui/toast";
-import { useCustomerAuth } from "../../contexts/CustomerAuthContext";
-import { useStation } from "../../contexts/StationContext";
-import { fetchOfficeNameMap, searchParcelsByPhone } from "../../services/customerService";
-import { customerAuthService } from "../../services/customerAuthService";
+import { fetchOfficeNameMap, openCustomerLink, searchParcelsByPhone, sendCustomerOtp, toApiPhone, verifyCustomerOtp } from "../../services/customerService";
 import { validatePhoneNumber } from "../../utils/dataHelpers";
 import { DeliveryRequestModal } from "./components/DeliveryRequestModal";
-import { CustomerReceiveLanding, type LandingTab } from "./components/CustomerReceiveLanding";
-import type { AuthMode } from "./components/CustomerEmailAuthForm";
-import { LinkPhoneModal } from "./components/LinkPhoneModal";
+import { CustomerReceiveLanding } from "./components/CustomerReceiveLanding";
 import { OtpVerifyStep } from "./components/OtpVerifyStep";
 import { ParcelDetailView, type ParcelActionSuccess } from "./components/ParcelDetailView";
 import { ParcelListStep } from "./components/ParcelListStep";
 import { ReceiveFooter } from "./components/ReceiveFooter";
 import { TrackHeader } from "./components/TrackHeader";
 import { PwaInstallBanner } from "./components/PwaInstallBanner";
-import { preloadGoogleIdentity, type GoogleCredentialPayload } from "../../utils/googleAuth";
-import { sendTrackOtp, verifyTrackOtp } from "./trackOtpMock";
 import {
   EnrichedParcel,
-  GpsCoordinates,
   TrackStep,
   DeliverySuccessInfo,
   DeliverySchedule,
@@ -30,16 +22,18 @@ import {
 } from "./trackParcelUtils";
 
 const HEADER_SUBTITLES: Record<TrackStep, string> = {
-  search: "Receive",
-  otp: "Verify",
-  list: "Parcels",
-  detail: "Details",
+  search: "",
+  otp: "Verify your phone",
+  list: "Your parcels",
+  detail: "Parcel details",
 };
 
+/**
+ * Public customer portal (/receive): track parcels by phone, open the SMS link, book delivery.
+ * ParcelFlow-branded: it serves every company (tenant) and station; each parcel shows its own company.
+ */
 export const CustomerParcelHub = (): JSX.Element => {
   const { showToast } = useToast();
-  const { isAuthenticated } = useStation();
-  const { isCustomerSignedIn, customer, signOutCustomer, completeGoogleSignIn } = useCustomerAuth();
 
   const [step, setStep] = useState<TrackStep>("search");
   const [phone, setPhone] = useState("");
@@ -48,11 +42,6 @@ export const CustomerParcelHub = (): JSX.Element => {
   const [selectedParcel, setSelectedParcel] = useState<EnrichedParcel | null>(null);
   const [deliveryParcels, setDeliveryParcels] = useState<EnrichedParcel[] | null>(null);
   const [pendingDeliveryParcels, setPendingDeliveryParcels] = useState<EnrichedParcel[] | null>(null);
-  const [landingTab, setLandingTab] = useState<LandingTab>("account");
-  const [authMode, setAuthMode] = useState<AuthMode>("signin");
-  const [deliveryAuthPrompt, setDeliveryAuthPrompt] = useState(false);
-  const [pendingGoogleProfile, setPendingGoogleProfile] = useState<GoogleCredentialPayload | null>(null);
-  const [googleLinkLoading, setGoogleLinkLoading] = useState(false);
   const [selectedDeliveryIds, setSelectedDeliveryIds] = useState<Set<string>>(new Set());
   const [actionSuccess, setActionSuccess] = useState<ParcelActionSuccess>(null);
   const [deliverySuccess, setDeliverySuccess] = useState<DeliverySuccessInfo>(null);
@@ -62,11 +51,58 @@ export const CustomerParcelHub = (): JSX.Element => {
   const [otpLoading, setOtpLoading] = useState(false);
   const [otpSending, setOtpSending] = useState(false);
   const [error, setError] = useState("");
+  // Proof the customer holds the phone: from the SMS link (?t=...) or a verified one-time code.
+  const [linkToken, setLinkToken] = useState<string | null>(null);
+  const [linkLoading, setLinkLoading] = useState(false);
+  const [otpReturnStep, setOtpReturnStep] = useState<TrackStep>("list");
+  const [searchPending, setSearchPending] = useState(false);
+
+  // Opened from the landing page with a number: /receive?phone=0241234567 searches straight away.
+  const autoPhone = useRef<string | null>(new URLSearchParams(window.location.search).get("phone"));
+  useEffect(() => {
+    const ph = autoPhone.current;
+    if (!ph || new URLSearchParams(window.location.search).get("t")) return;
+    autoPhone.current = null;
+    const normalized = toApiPhone(ph);
+    if (validatePhoneNumber(normalized)) {
+      setPhone(normalized);
+      setSearchPending(true);
+    }
+  }, []);
+  useEffect(() => {
+    if (searchPending && phone) { setSearchPending(false); void handleSearch(); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchPending, phone]);
+
+  // Opened from the SMS: /receive?t=<token>[&parcel=<parcelId>]
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get("t");
+    if (!token) return;
+    const wanted = params.get("parcel");
+    setLinkLoading(true);
+    openCustomerLink(token).then((r) => {
+      setLinkLoading(false);
+      if (!r.success) {
+        setError(r.message);
+        return;
+      }
+      const list = r.data.parcels.map((p) => enrichParcel(p));
+      setLinkToken(token);
+      setPhone(r.data.phoneNumber);
+      setParcels(list);
+      const one = list.find((p) => p.parcelId === wanted) ?? (list.length === 1 ? list[0] : null);
+      if (one) {
+        setSelectedParcel(one);
+        setStep("detail");
+      } else {
+        setStep("list");
+      }
+    });
+  }, []);
 
   useEffect(() => {
-    preloadGoogleIdentity();
     fetchOfficeNameMap().then(setOfficeNames);
-
     import("virtual:pwa-register").then(({ registerSW }) => {
       registerSW({ immediate: true });
     });
@@ -78,52 +114,8 @@ export const CustomerParcelHub = (): JSX.Element => {
     setSelectedParcel(prev => (prev ? enrichParcel(prev, officeNames) : null));
   }, [officeNames]);
 
-  useEffect(() => {
-    if (customer?.phone && validatePhoneNumber(customer.phone) && !phone) {
-      setPhone(customer.phone);
-    }
-  }, [customer, phone]);
-
-  const focusAccountTab = (mode: AuthMode = "signin") => {
-    setStep("search");
-    setLandingTab("account");
-    setAuthMode(mode);
-  };
-
-  const finishGoogleSignIn = (profile: GoogleCredentialPayload, linkedPhone: string) => {
-    const result = completeGoogleSignIn({
-      name: profile.name,
-      email: profile.email,
-      pictureUrl: profile.picture,
-      phone: linkedPhone,
-    });
-    if (result.success) {
-      setPhone(linkedPhone);
-      setPendingGoogleProfile(null);
-      return true;
-    }
-    showToast(result.message, "error");
-    return false;
-  };
-
-  const handleGoogleSuccess = (profile: GoogleCredentialPayload) => {
-    if (validatePhoneNumber(phone)) {
-      if (finishGoogleSignIn(profile, phone)) {
-        handleAuthSuccess();
-      }
-      return;
-    }
-    setPendingGoogleProfile(profile);
-  };
-
-  const handleLinkPhoneSubmit = (linkedPhone: string) => {
-    if (!pendingGoogleProfile) return;
-    setGoogleLinkLoading(true);
-    if (finishGoogleSignIn(pendingGoogleProfile, linkedPhone)) {
-      handleAuthSuccess();
-    }
-    setGoogleLinkLoading(false);
-  };
+  // Each step starts at the top of the screen.
+  useEffect(() => { window.scrollTo({ top: 0 }); }, [step]);
 
   const resetAll = () => {
     setStep("search");
@@ -133,8 +125,6 @@ export const CustomerParcelHub = (): JSX.Element => {
     setSelectedParcel(null);
     setDeliveryParcels(null);
     setPendingDeliveryParcels(null);
-    setDeliveryAuthPrompt(false);
-    setLandingTab(isCustomerSignedIn ? "find" : "account");
     setSelectedDeliveryIds(new Set());
     setActionSuccess(null);
     setDeliverySuccess(null);
@@ -175,18 +165,7 @@ export const CustomerParcelHub = (): JSX.Element => {
       }
 
       setParcels(result.data.map(p => enrichParcel(p, officeNames)));
-      setOtp("");
-      setOtpSending(true);
-      const otpResult = await sendTrackOtp(phone);
-      setOtpSending(false);
-
-      if (!otpResult.success) {
-        setError(otpResult.message);
-        return;
-      }
-
-      showToast(otpResult.message, "success");
-      setStep("otp");
+      setStep("list");
     } catch {
       setError("Something went wrong. Please try again.");
     } finally {
@@ -198,91 +177,79 @@ export const CustomerParcelHub = (): JSX.Element => {
   const handleResendOtp = async () => {
     setError("");
     setOtpSending(true);
-    const result = await sendTrackOtp(phone);
+    const result = await sendCustomerOtp(toApiPhone(phone));
     setOtpSending(false);
-    if (result.success) {
-      showToast("New verification code sent.", "success");
-    } else {
-      setError(result.message);
-    }
+    if (result.success) showToast("New code sent.", "success");
+    else setError(result.message);
   };
 
   const handleVerifyOtp = async () => {
     setError("");
     setOtpLoading(true);
     try {
-      const result = await verifyTrackOtp(phone, otp);
+      const result = await verifyCustomerOtp(toApiPhone(phone), otp);
       if (!result.success) {
         setError(result.message);
         return;
       }
-      showToast("Phone verified. You can now view your parcels.", "success");
-      setStep("list");
+      setLinkToken(result.data.token);
+      setStep(otpReturnStep);
+      if (pendingDeliveryParcels?.length) {
+        setDeliveryParcels(pendingDeliveryParcels);
+        setPendingDeliveryParcels(null);
+      }
     } finally {
       setOtpLoading(false);
     }
   };
 
-  const handleSelfPickup = () => {
-    setActionSuccess("pickup");
-    showToast("Branch notified that you're on your way.", "success");
-  };
-
-  const handleDeliverySubmit = (
-    coords: GpsCoordinates,
-    notes: string,
-    paystackReference: string,
-    schedule: DeliverySchedule | null,
-  ) => {
-    const count = deliveryParcels?.length ?? 0;
-    const scheduled = schedule != null;
+  /** The modal has taken payment and the backend accepted the request. */
+  const handleDeliverySubmit = (info: { requestId: string; paystackReference: string; schedule: DeliverySchedule | null }) => {
+    const ids = new Set((deliveryParcels ?? []).map(p => p.parcelId));
+    const count = ids.size;
     setDeliveryParcels(null);
     setSelectedDeliveryIds(new Set());
     setDeliverySuccess({
       parcelCount: count,
-      paystackReference,
-      scheduled,
-      scheduledAt: schedule ? formatDeliverySchedule(schedule) : undefined,
+      paystackReference: info.paystackReference,
+      scheduled: info.schedule != null,
+      scheduledAt: info.schedule ? formatDeliverySchedule(info.schedule) : undefined,
     });
+    // Show the booking straight away; the next search reads it from the server.
+    const booked = (p: EnrichedParcel) => (ids.has(p.parcelId) ? enrichParcel({ ...p, homeDelivery: true }, officeNames) : p);
+    setParcels(prev => prev.map(booked));
+    setSelectedParcel(prev => (prev ? booked(prev) : prev));
     if (step === "detail") setActionSuccess("delivery");
-
-    showToast(
-      scheduled
-        ? `Scheduled delivery booked for ${count} parcel${count !== 1 ? "s" : ""} · payment received.`
-        : `Payment successful · delivery requested for ${count} parcel${count !== 1 ? "s" : ""}.`,
-      "success",
-    );
-    void coords;
-    void notes;
+    showToast(`Delivery booked for ${count} parcel${count !== 1 ? "s" : ""}.`, "success");
+    // Reload from the server so the amount paid online and the schedule show.
+    void searchParcelsByPhone(phone).then((r) => {
+      if (!r.success || !r.data?.length) return;
+      const fresh = r.data.map((p) => enrichParcel(p, officeNames));
+      setParcels(fresh);
+      setSelectedParcel((prev) => (prev ? fresh.find((p) => p.parcelId === prev.parcelId) ?? prev : prev));
+    });
   };
 
-  const openDeliveryModal = (items: EnrichedParcel[]) => {
+  const openDeliveryModal = async (items: EnrichedParcel[]) => {
     if (items.length === 0) return;
-    if (!isAuthenticated && !isCustomerSignedIn) {
-      setPendingDeliveryParcels(items);
-      setDeliveryAuthPrompt(true);
-      setStep("search");
-      setLandingTab("account");
-      setAuthMode("signin");
+    if (linkToken) {
+      setDeliveryParcels(items);
       return;
     }
-    setDeliveryParcels(items);
-  };
-
-  const handleAuthSuccess = () => {
-    setDeliveryAuthPrompt(false);
-    const session = customerAuthService.getSession();
-    if (session?.phone && validatePhoneNumber(session.phone)) {
-      setPhone(session.phone);
+    // Not opened from the SMS link: prove the phone first with a one-time code.
+    setError("");
+    setOtp("");
+    setOtpSending(true);
+    const sent = await sendCustomerOtp(toApiPhone(phone));
+    setOtpSending(false);
+    if (!sent.success) {
+      showToast(sent.message, "error");
+      return;
     }
-    setLandingTab("find");
-    if (pendingDeliveryParcels?.length) {
-      setDeliveryParcels(pendingDeliveryParcels);
-      setPendingDeliveryParcels(null);
-      showToast("Signed in. Continue with delivery.", "success");
-    } else {
-      showToast("Welcome!", "success");
-    }
+    setPendingDeliveryParcels(items);
+    setOtpReturnStep(step);
+    setStep("otp");
+    showToast(`Code sent to ${maskPhone(phone)}.`, "success");
   };
 
   const handleBack = () => {
@@ -293,7 +260,12 @@ export const CustomerParcelHub = (): JSX.Element => {
       setStep("list");
       return;
     }
-    if (step === "list" || step === "otp") {
+    if (step === "otp") {
+      setPendingDeliveryParcels(null);
+      setStep(otpReturnStep);
+      return;
+    }
+    if (step === "list") {
       resetAll();
     }
   };
@@ -306,48 +278,25 @@ export const CustomerParcelHub = (): JSX.Element => {
         onBack={step !== "search" ? handleBack : undefined}
         backLabel={backLabel}
         subtitle={HEADER_SUBTITLES[step]}
-        customerAccount={
-          !isAuthenticated
-            ? {
-                isSignedIn: isCustomerSignedIn,
-                name: customer?.name,
-                pictureUrl: customer?.pictureUrl,
-                onSignUp: () => focusAccountTab("signup"),
-                onSignIn: () => focusAccountTab("signin"),
-                onSignOut: () => {
-                  signOutCustomer();
-                  showToast("Signed out.", "info");
-                },
-              }
-            : undefined
-        }
       />
 
-      <main className="flex-1 w-full max-w-xl mx-auto px-4 py-6">
+      <main className="mx-auto w-full max-w-xl flex-1 px-3 py-5 sm:px-4 sm:py-6">
         <PwaInstallBanner />
 
-        {step === "search" && (
+        {linkLoading && (
+          <p className="py-10 text-center text-sm text-slate-500">Opening your parcels…</p>
+        )}
+
+        {step === "search" && !linkLoading && (
           <CustomerReceiveLanding
             phone={phone}
             loading={searchLoading}
             error={error}
-            tab={landingTab}
-            onTabChange={setLandingTab}
-            authMode={authMode}
-            onAuthModeChange={setAuthMode}
-            isSignedIn={isCustomerSignedIn}
-            customerName={customer?.name}
-            customerEmail={customer?.email}
-            customerPicture={customer?.pictureUrl}
-            deliveryAuthPrompt={deliveryAuthPrompt}
-            pendingDeliveryCount={pendingDeliveryParcels?.length}
             onPhoneChange={value => {
               setPhone(value);
               setError("");
             }}
             onSubmit={handleSearch}
-            onGoogleSuccess={handleGoogleSuccess}
-            onAuthSuccess={handleAuthSuccess}
           />
         )}
 
@@ -412,26 +361,17 @@ export const CustomerParcelHub = (): JSX.Element => {
             parcel={selectedParcel}
             actionSuccess={actionSuccess}
             deliverySuccess={deliverySuccess}
-            onSelfPickup={handleSelfPickup}
             onRequestDelivery={() => openDeliveryModal([selectedParcel])}
           />
         )}
       </main>
 
-      {pendingGoogleProfile && (
-        <LinkPhoneModal
-          profile={pendingGoogleProfile}
-          loading={googleLinkLoading}
-          onClose={() => setPendingGoogleProfile(null)}
-          onSubmit={handleLinkPhoneSubmit}
-        />
-      )}
 
       {deliveryParcels && deliveryParcels.length > 0 && (
         <DeliveryRequestModal
           parcels={deliveryParcels}
-          customerPhone={phone}
-          customerEmail={customer?.email}
+          customerPhone={toApiPhone(phone)}
+          token={linkToken ?? undefined}
           onClose={() => setDeliveryParcels(null)}
           onSubmit={handleDeliverySubmit}
         />

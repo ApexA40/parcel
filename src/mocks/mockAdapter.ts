@@ -9,6 +9,10 @@ import {
     locationsWithOffices, serializeAssignment, serializeParcel, only, USER_FIELDS, riderLocationNow, riderTrackPoints, MockParcel,
 } from "./mockData";
 import API_BASE_URL from "../config/api";
+import { registerDriverPayments, driverCashOn } from "./driverPaymentsMock";
+import { registerCustomer } from "./customerMock";
+import { registerVendor } from "./vendorMock";
+import { DEFAULT_PRICE_TABLE, estimateRoadKm, quoteFromTable, type DeliveryPriceTable } from "../utils/deliveryPricing";
 import { analyzeOffTask, checkDeliveries, normalizePoints, summarize, type DeliveryStop } from "../screens/RiderMap/trackUtils";
 
 /** Builds a DeliveryCheckResponse (updated backend) from the sample track and assignments. */
@@ -224,6 +228,7 @@ const COUNTER_COLLECTIONS: any[] = (() => {
             pickedUpAt: Math.min(Date.now() - 5 * 60_000, start.getTime() + i * 47 * 60_000),
             amountDue: due, amountPaid: paid, varianceAmount: paid - due, paymentMethod: methods[i],
             momoReference: methods[i] === "MOMO" ? `44718${25930 + i}` : undefined,
+            podAmount: p.pod ? p.itemCost || 0 : 0, podPaidOut: false,
             varianceReason: paid !== due ? "Customer paid less" : undefined, varianceNote: paid !== due ? "Will bring the rest tomorrow" : undefined,
             recordedByName: "Akosua Boateng",
         };
@@ -240,6 +245,7 @@ on("post", /^\/api-frontdesk\/parcel\/picked-up$/, ({ body }) => {
             collectedByName: body.whoPickedUpName, collectedByPhone: body.whoPickedUpTelephoneNumber, pickedUpAt: Date.now(),
             amountDue: Number(body.amountDue) || 0, amountPaid: Number(body.amountPaid) || 0, varianceAmount: Number(body.varianceAmount) || 0,
             paymentMethod: body.paymentMethod, momoReference: body.momoReference, varianceReason: body.varianceReason, varianceNote: body.varianceNote,
+            podAmount: (body.charges ?? []).find((c: any) => c.key === "pod")?.amount ?? 0, podPaidOut: false,
             recordedByName: "Kofi Mensah",
         });
     }
@@ -249,6 +255,132 @@ on("get", /^\/api-frontdesk\/counter-collections$/, ({ params }) => {
     const day = params.get("date") ?? localDay(Date.now());
     return COUNTER_COLLECTIONS.filter((c) => localDay(c.pickedUpAt) === day);
 });
+registerDriverPayments(on, { driverAssignments: DRIVER_ASSIGNMENTS, findParcel, officeId: HOME_OFFICE.id, page });
+// ── Admin money checks (backend: integrity, duplicates, POD payouts) ──
+const ISSUES: any[] = [];
+on("get", /^\/api-admin\/driver-payments\/integrity$/, () => ISSUES);
+on("post", /^\/api-admin\/driver-payments\/integrity\/run$/, () => {
+    ISSUES.length = 0;
+    ISSUES.push({ id: "iss-1", officeId: HOME_OFFICE.id, type: "PAYOUT_TOTAL_MISMATCH", detail: "Payout DP-00412 says GHC 80.00 but its 4 fees add up to GHC 75.00", refId: "po-1", checkedAt: Date.now() });
+    return ISSUES;
+});
+const activeDupes = () => {
+    const byParcel = new Map<string, any[]>();
+    ASSIGNMENTS.filter((a) => ["ASSIGNED", "ACCEPTED", "PICKED_UP"].includes(a.status)).forEach((a) =>
+        a.parcels.filter((p: any) => !p.delivered).forEach((p: any) => byParcel.set(p.parcelId, [...(byParcel.get(p.parcelId) ?? []), a])));
+    return [...byParcel.entries()].filter(([, l]) => l.length > 1).map(([parcelId, l]) => ({
+        parcelId, receiverName: findParcel(parcelId)?.receiverName,
+        assignments: [...l].sort((x, y) => y.assignedAt - x.assignedAt).map((a) => ({ assignmentId: a.assignmentId, riderId: a.riderId, riderName: RIDERS.find((r) => r.userId === a.riderId)?.name, status: a.status, assignedAt: a.assignedAt })),
+    }));
+};
+on("get", /^\/api-admin\/assignments\/duplicates$/, () => activeDupes());
+on("post", /^\/api-admin\/assignments\/duplicates\/fix$/, () => {
+    const d = activeDupes();
+    d.forEach((x) => x.assignments.slice(1).forEach((h: any) => {
+        const a = ASSIGNMENTS.find((y) => y.assignmentId === h.assignmentId);
+        if (a) a.parcels = a.parcels.filter((p: any) => p.parcelId !== x.parcelId);
+    }));
+    return { parcelsFixed: d.length };
+});
+on("post", /^\/api-admin\/pod-payouts$/, ({ body }) => {
+    const ids: string[] = body?.collectionIds ?? [];
+    if (!ids.length) throw { status: 400, message: "Choose at least one collection" };
+    if (body.paymentMethod === "MOMO" && !body.momoReference) throw { status: 400, message: "MoMo transaction ID is required" };
+    const rows = ids.map((id) => (COUNTER_COLLECTIONS as any[]).find((r: any) => (r.id ?? r.parcelId) === id));
+    if (rows.some((r) => !r)) throw { status: 404, message: "Collection not found" };
+    if (rows.some((r: any) => r.podPaidOut)) throw { status: 409, message: "One of these was already paid out" };
+    rows.forEach((r: any) => Object.assign(r, { podPaidOut: true, podPaidAt: Date.now(), podPaymentMethod: body.paymentMethod, podPaidTo: body.paidTo }));
+    return rows;
+});
+
+// Distance-based delivery pricing: one table per station (the home station has one saved).
+const PRICE_TABLES: Record<string, DeliveryPriceTable> = {
+    [HOME_OFFICE.id]: { ...DEFAULT_PRICE_TABLE, fragileFee: 3, zones: [{ name: "Airport Residential", lat: 5.6055, lng: -0.1780, radiusKm: 1.5, price: 25 }], version: 3, updatedAt: Date.now() - 6 * 864e5, updatedByName: "Kofi Mensah" },
+};
+on("get", /^\/api-frontdesk\/office\/delivery-pricing$/, () => {
+    const t = PRICE_TABLES[HOME_OFFICE.id];
+    if (!t) throw { status: 404, message: "No delivery prices set" };
+    return t;
+});
+on("put", /^\/api-frontdesk\/office\/delivery-pricing$/, ({ body }) => {
+    const prev = PRICE_TABLES[HOME_OFFICE.id];
+    PRICE_TABLES[HOME_OFFICE.id] = { ...body, version: (prev?.version ?? 0) + 1, updatedAt: Date.now(), updatedByName: "Kofi Mensah" };
+    return PRICE_TABLES[HOME_OFFICE.id];
+});
+// Admin: save any station's table (pricing review approval).
+on("put", /^\/api-admin\/offices\/([^/]+)\/delivery-pricing$/, ({ match, body }) => {
+    const id = decodeURIComponent(match[1]);
+    const { note: _note, ...table } = body ?? {};
+    const prev = PRICE_TABLES[id];
+    PRICE_TABLES[id] = { ...table, version: (prev?.version ?? 0) + 1, updatedAt: Date.now(), updatedByName: "Abena Owusu" };
+    return PRICE_TABLES[id];
+});
+// Pricing review: sample stats per band, set up to show each kind of proposal.
+on("get", /^\/api-admin\/delivery-pricing\/review$/, ({ params }) => {
+    const id = params.get("officeId") ?? HOME_OFFICE.id;
+    const o = OFFICES.find((x) => x.id === id) ?? HOME_OFFICE;
+    const t = PRICE_TABLES[id] ?? null;
+    const sample: Record<number, [number, number, number, number, number, number, Record<string, number>, number]> = {
+        // upToKm: deliveries, chargedMedian, avgKmDriven, avgMinutes, quotesShown, quotesBooked, overrideReasons, overrides
+        3: [124, 15, 2.4, 18, 60, 48, { REGULAR_CUSTOMER: 4 }, 4],
+        6: [96, 22, 5.1, 26, 40, 31, { HARD_TO_REACH: 26, BULKY: 6 }, 32],
+        10: [61, 25, 9.4, 38, 30, 12, { PROMOTION: 3 }, 3],
+        15: [34, 35, 16.5, 70, 12, 9, { HARD_TO_REACH: 5 }, 5],
+    };
+    // A table approved in the review is new: only a few deliveries have been priced with it so far.
+    const fresh = t?.updatedByName === "Abena Owusu" && (t.updatedAt ?? 0) > Date.now() - 864e5;
+    const bands = (t?.bands ?? []).map((b, i, all) => {
+        const row = sample[b.upToKm] ?? [8, b.price, b.upToKm * 0.8, b.upToKm * 4, 2, 1, {}, 0];
+        const [deliveries, chargedMedian, avgKmDriven, avgMinutes, quotesShown, quotesBooked, overrideReasons, overrides] = fresh
+            ? [Math.round(row[0] / 20), b.price, row[2], row[3], Math.round(row[4] / 20), Math.round(row[5] / 20), {}, 0] as typeof row
+            : row;
+        return { key: `band:${b.upToKm}`, label: `${i === 0 ? 0 : all[i - 1].upToKm}–${b.upToKm} km`, kind: "BAND", upToKm: b.upToKm, deliveries, suggestedMedian: b.price, chargedMedian, overrides, overrideReasons, avgKmDriven, avgMinutes, quotesShown, quotesBooked };
+    });
+    const zones = (t?.zones ?? []).map((z) => ({ key: `zone:${z.name}`, label: z.name, kind: "ZONE", zoneName: z.name, deliveries: fresh ? 2 : 41, suggestedMedian: z.price, chargedMedian: z.price, overrides: 2, overrideReasons: { WRONG_PIN: 2 }, avgKmDriven: 6.2, avgMinutes: 30, quotesShown: 14, quotesBooked: 11 }));
+    return {
+        officeId: o.id, officeName: o.name, from: params.get("from"), to: params.get("to"), table: t,
+        statsTableVersion: t?.version, statsSince: t?.updatedAt,
+        bands: [...bands, ...zones],
+        staff: t ? [
+            { userId: "user-3", name: "Akosua Boateng", parcels: 142, overrides: 11, avgDifference: 3.5 },
+            { userId: "user-2", name: "Kofi Mensah", parcels: 88, overrides: 7, avgDifference: 2 },
+            { userId: "user-7", name: "Yaw Mensah", parcels: 126, overrides: 48, avgDifference: -4.5 },
+        ] : [],
+    };
+});
+/** Mock road distance: the real backend asks Google; here straight line × road factor. */
+export const mockDeliveryQuote = (officeId: string, lat: number, lng: number, weightKg?: number, fragile?: boolean) => {
+    const t = PRICE_TABLES[officeId];
+    const o = OFFICES.find((x) => x.id === officeId) ?? HOME_OFFICE;
+    if (!t) throw { status: 404, message: "This station has no delivery prices yet" };
+    return quoteFromTable(t, estimateRoadKm({ lat: o.latitude, lng: o.longitude }, { lat, lng }), { weightKg, fragile, distanceSource: "ROAD", pin: { lat, lng } });
+};
+on("post", /^\/api-frontdesk\/delivery-pricing\/quote$/, ({ body }) => {
+    if (!Number.isFinite(body?.latitude) || !Number.isFinite(body?.longitude)) throw { status: 400, message: "latitude and longitude are required" };
+    return mockDeliveryQuote(HOME_OFFICE.id, body.latitude, body.longitude, body.weightKg, body.fragile);
+});
+registerVendor(on, { parcels: PARCELS, offices: OFFICES, page, serialize: serializeParcel });
+registerCustomer(on, { parcels: PARCELS, offices: OFFICES, serialize: serializeParcel, quote: (officeId: string, lat: number, lng: number, kg?: number) => mockDeliveryQuote(officeId, lat, lng, kg).price });
+
+// Everything through the drawer for a day: counter takings in, driver cash payouts and advances out.
+const cashMovements = (day: string) => {
+    const collections = COUNTER_COLLECTIONS.filter((c) => localDay(c.pickedUpAt) === day);
+    const driver = driverCashOn(day);
+    const sum = (xs: any[], f: (x: any) => number) => Math.round(xs.reduce((s, x) => s + (f(x) || 0), 0) * 100) / 100;
+    const counterCash = sum(collections.filter((c) => c.paymentMethod === "CASH"), (c) => c.amountPaid);
+    const momo = sum(collections.filter((c) => c.paymentMethod === "MOMO"), (c) => c.amountPaid);
+    const driverCashPayouts = sum(driver.payouts, (p) => p.netAmount);
+    const driverCashAdvances = sum(driver.advances, (a) => a.amount);
+    return {
+        date: day, officeId: HOME_OFFICE.id, closed: !!CASH_UPS[day], collections, driverCashPayouts: driver.payouts, driverCashAdvances: driver.advances,
+        totals: {
+            count: collections.length, due: sum(collections, (c) => c.amountDue), received: sum(collections, (c) => c.amountPaid), counterCash, momo,
+            shortOver: sum(collections, (c) => c.varianceAmount), driverCashPayouts, driverCashAdvances,
+            expectedCash: Math.round((counterCash - driverCashPayouts - driverCashAdvances) * 100) / 100, expectedMomo: momo,
+        },
+    };
+};
+on("get", /^\/api-frontdesk\/counter-cash-movements$/, ({ params }) => cashMovements(params.get("date") ?? localDay(Date.now())));
 on("get", /^\/api-frontdesk\/counter-cashup$/, ({ params }) => {
     const rec = CASH_UPS[params.get("date") ?? ""];
     if (!rec) throw { status: 404, message: "Not closed" };
@@ -256,8 +388,50 @@ on("get", /^\/api-frontdesk\/counter-cashup$/, ({ params }) => {
 });
 on("post", /^\/api-frontdesk\/counter-cashup$/, ({ body }) => {
     if (CASH_UPS[body?.date]) throw { status: 409, message: "This day is already closed" };
-    CASH_UPS[body.date] = { ...body, closedAt: Date.now(), closedByName: "Kofi Mensah" };
-    return ok("Cash-up saved");
+    const m = cashMovements(body.date);
+    // Like the backend: expected figures are recomputed on the server.
+    CASH_UPS[body.date] = {
+        id: `cu-${body.date}`, officeId: HOME_OFFICE.id, date: body.date, expectedCash: m.totals.expectedCash, countedCash: Number(body.countedCash),
+        cashDifference: Math.round((Number(body.countedCash) - m.totals.expectedCash) * 100) / 100, expectedMomo: m.totals.expectedMomo, note: body.note,
+        collectionCount: m.totals.count, totalDue: m.totals.due, totalReceived: m.totals.received, counterCash: m.totals.counterCash,
+        driverCashPayouts: m.totals.driverCashPayouts, driverCashAdvances: m.totals.driverCashAdvances, shortOver: m.totals.shortOver,
+        closedAt: Date.now(), closedByName: "Kofi Mensah", adjustments: [],
+    };
+    return { message: "Cash-up saved" };
+});
+// Admin reports (handoff L4): cash-ups by station and day, POD item values still owed to senders.
+on("get", /^\/api-admin\/counter-cashups$/, ({ params }) => {
+    const from = params.get("from") ?? localDay(Date.now() - 29 * 86_400_000);
+    const to = params.get("to") ?? localDay(Date.now());
+    const days = [...new Set(COUNTER_COLLECTIONS.map((c) => localDay(c.pickedUpAt)))].filter((d) => d >= from && d <= to);
+    // Sample history: a closed day for each other station so the report isn't one row.
+    const extra = OFFICES.filter((o) => o.id !== HOME_OFFICE.id && (!params.get("officeId") || o.id === params.get("officeId"))).slice(0, 3).map((o, i) => {
+        const day = localDay(Date.now() - (i + 1) * 86_400_000);
+        const expected = [420, 310, 655][i];
+        const diff = [0, -10, 5][i];
+        return { officeId: o.id, officeName: o.name, date: day, closed: true, collectionCount: [9, 6, 12][i], expectedCash: expected, countedCash: expected + diff, difference: diff, expectedMomo: [80, 45, 120][i], adjustmentTotal: i === 1 ? 10 : 0, note: i === 1 ? "GHC 10 found in the drawer the next morning" : undefined, closedByName: "Station manager", closedAt: Date.now() - (i + 1) * 86_400_000 + 18 * 3_600_000 };
+    }).filter((r) => r.date >= from && r.date <= to);
+    const home = (!params.get("officeId") || params.get("officeId") === HOME_OFFICE.id) ? days.map((d) => {
+        const m = cashMovements(d);
+        const cu = CASH_UPS[d];
+        return {
+            officeId: HOME_OFFICE.id, officeName: HOME_OFFICE.name, date: d, closed: !!cu, collectionCount: m.totals.count, expectedCash: cu?.expectedCash ?? m.totals.expectedCash,
+            countedCash: cu?.countedCash, difference: cu?.cashDifference, expectedMomo: m.totals.expectedMomo, adjustmentTotal: (cu?.adjustments ?? []).reduce((s: number, a: any) => s + a.amount, 0),
+            note: cu?.note, closedByName: cu?.closedByName, closedAt: cu?.closedAt,
+        };
+    }) : [];
+    return [...home, ...extra];
+});
+on("get", /^\/api-admin\/pod-payouts$/, ({ params }) =>
+    COUNTER_COLLECTIONS.filter((c) => (c.podAmount ?? 0) > 0 && !c.podPaidOut && (!params.get("officeId") || params.get("officeId") === HOME_OFFICE.id))
+        .map((c) => ({ ...c, officeId: HOME_OFFICE.id, businessDate: localDay(c.pickedUpAt) })));
+
+on("post", /^\/api-frontdesk\/counter-cashup\/adjustments$/, ({ body }) => {
+    const rec = CASH_UPS[body?.date];
+    if (!rec) throw { status: 404, message: "That day isn't closed" };
+    if (!body?.reason || !Number(body?.amount)) throw { status: 400, message: "Amount and reason are required" };
+    rec.adjustments.push({ amount: Number(body.amount), reason: body.reason, at: Date.now(), byName: "Kofi Mensah" });
+    return rec;
 });
 on("post", /^\/api-frontdesk\/assign-parcels$/, ({ body }) => {
     const ids: string[] = body?.parcelIds ?? [];
@@ -300,6 +474,8 @@ const applyStationUpdate = (officeId: string, body: any) => {
         (office as any).pickupChargeEnabled = !!body.pickupChargeEnabled;
         (office as any).pickupChargeAmount = body.pickupChargeEnabled ? Number(body.pickupChargeAmount) || 0 : null;
     }
+    if (body?.driverPayPolicy) (office as any).driverPayPolicy = body.driverPayPolicy;
+    if (body?.code) office.code = body.code;
     return ok("Station updated");
 };
 on("put", /^\/api-admin\/office\/([^/]+)$/, ({ match, body }) => applyStationUpdate(match[1], body));
@@ -531,18 +707,21 @@ on("get", /^\/api-rider\/assignments$/, ({ params }) =>
 on("put", /^\/api-rider\/(?:manager\/)?assignments\/([^/]+)\/status$/, ({ match, body }) => {
     const a = ASSIGNMENTS.find((x) => x.assignmentId === match[1]);
     if (!a) return ok();
-    a.status = body?.status ?? a.status;
     if (body?.returnReason) a.returnReason = body.returnReason;
     if (body?.status === "DELIVERED" || body?.status === "RETURNED") {
-        a.completedAt = Date.now();
-        a.paymentMethod = body?.payementMethod;
-        a.parcels.forEach((p) => {
+        a.paymentMethod = body?.payementMethod ?? a.paymentMethod;
+        // With a parcelId only that parcel is closed; the assignment finishes when none are left.
+        const targets = body?.parcelId ? a.parcels.filter((p) => p.parcelId === body.parcelId) : a.parcels;
+        const open = a.parcels.filter((p) => !p.delivered && !p.returned && !targets.includes(p));
+        if (open.length === 0) { a.status = body.status; a.completedAt = Date.now(); }
+        targets.forEach((p) => {
             p.parcelAssigned = false;
             p.delivered = body.status === "DELIVERED";
             p.returned = body.status === "RETURNED";
             p.deliveryDate = Date.now();
         });
     }
+    else a.status = body?.status ?? a.status;
     return serializeAssignment(a);
 });
 on("put", /^\/api-rider\/rider-status$/, () => ok("Status updated"));

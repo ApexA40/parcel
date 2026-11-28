@@ -17,6 +17,8 @@ interface RiderStatusResponse {
 }
 
 interface RiderParcelResponse {
+    itemCost?: number;
+    prepaidAmount?: number;
     parcelId: string;
     parcelDescription?: string;
     inboundCost?: number;
@@ -214,6 +216,9 @@ class RiderService {
                     shelfId: parcelItem.shelfId,
                     homeDelivery: parcelItem.homeDelivery,
                     pod: parcelItem.POD || parcelItem.pod,
+                    itemCost: parcelItem.itemCost ?? parcelItem.ItemCost,
+                    // Paid online with the customer's delivery booking: the rider must not collect it again.
+                    prepaidAmount: parcelItem.prepaidAmount ?? parcelItem.deliveryPrepaidAmount ?? 0,
                     delivered: parcelItem.delivered || parcelItem.payed || false,
                     cancelled: parcelItem.cancelled || false,
                     returned: parcelItem.returned || false,
@@ -295,7 +300,20 @@ class RiderService {
                 }
             });
 
-            const mappedContent = flattenedAssignments;
+            // A parcel on two active assignments (a duplicate) is shown once, under the newest one,
+            // so the rider doesn't deliver or collect for it twice. Finished history is left alone.
+            const ACTIVE = new Set(["ASSIGNED", "ACCEPTED", "PICKED_UP"]);
+            const newestActive = new Map<string, RiderAssignmentResponse>();
+            flattenedAssignments.forEach((a) => {
+                const id = a.parcel?.parcelId;
+                if (!id || !ACTIVE.has(a.status)) return;
+                const cur = newestActive.get(id);
+                if (!cur || (a.assignedAt || 0) > (cur.assignedAt || 0)) newestActive.set(id, a);
+            });
+            const mappedContent = flattenedAssignments.filter((a) => {
+                const id = a.parcel?.parcelId;
+                return !id || !ACTIVE.has(a.status) || newestActive.get(id) === a;
+            });
 
             console.log('Mapped assignments:', mappedContent.length);
             console.log('Original assignments count:', items.length);
@@ -414,22 +432,24 @@ class RiderService {
         assignmentId: string,
         status: AssignmentStatus,
         confirmationCode?: string,
-
         reason?: string,
-
+        paymentMethod?: string,
+        parcelId?: string,
     ): Promise<ApiResponse> {
         try {
+            // DeliveryStatusUpdateRequest: status, returnReason, confirmationCode, payementMethod (sic), parcelId
             const requestBody: UpdateAssignmentStatusRequest = {
                 status,
+                ...(parcelId ? { parcelId } : {}),
             };
 
-            if (status === "DELIVERED" && confirmationCode) {
-                requestBody.confirmationCode = confirmationCode;
+            if (status === "DELIVERED") {
+                if (confirmationCode) requestBody.confirmationCode = confirmationCode;
+                if (paymentMethod) requestBody.payementMethod = paymentMethod;
             }
 
             if (status === "RETURNED" && reason) {
-                requestBody.cancelationReason = reason;
-
+                requestBody.returnReason = reason;
             }
 
             const response = await this.apiClient.put<{ message: string }>(

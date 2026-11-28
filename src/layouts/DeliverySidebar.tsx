@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { X, ClipboardListIcon, TruckIcon, DollarSignIcon, PhoneIcon, HomeIcon, CheckCircleIcon, BarChart2, LogOut, ZapIcon, SearchIcon, Package, MapPin, Map as MapIcon, Edit, Building2, Wallet } from "lucide-react";
+import { X, ClipboardListIcon, TruckIcon, DollarSignIcon, PhoneIcon, HomeIcon, CheckCircleIcon, BarChart2, LogOut, SearchIcon, Package, MapPin, Map as MapIcon, Edit, Building2, Wallet } from "lucide-react";
+import { CompanyName } from "../components/BrandMark";
 import { useStation } from "../contexts/StationContext";
 import { useBranding } from "../contexts/BrandingContext";
 
@@ -22,7 +23,6 @@ const navItems = [
     { label: "Reconciliation", path: "/delivery/reconciliation", icon: DollarSignIcon, roles: ["MANAGER"] },
     { label: "Counter Cash-up", path: "/delivery/cash-up", icon: Wallet, roles: ["MANAGER"] },
     { label: "Analytics", path: "/delivery/analytics", icon: BarChart2, roles: ["MANAGER"] },
-    { label: "Smart Search", path: "/delivery/smart-search", icon: ZapIcon, roles: ["MANAGER", "CALLER"] },
     { label: "Edit Parcels", path: "/delivery/edit", icon: Edit, roles: ["MANAGER"] },
     { label: "Addresses", path: "/delivery/addresses", icon: MapPin, roles: ["FRONTDESK", "MANAGER"] },
     { label: "Branch Settings", path: "/delivery/branch-settings", icon: Building2, roles: ["MANAGER"] },
@@ -54,9 +54,7 @@ export const DeliverySidebar: React.FC<SidebarProps> = ({ isOpen, onToggle }) =>
                                 <img className="h-[40px] w-[40px] object-cover rounded-lg shadow-lg ring-2 ring-orange-100 dark:ring-orange-900/30" alt="Logo" src="/logo-1.png" />
                             )}
                             <div className="flex flex-col">
-                                <span className="font-bold text-sm bg-gradient-to-r from-orange-600 to-orange-500 bg-clip-text text-transparent leading-tight">
-                                    {branding.branchName || branding.companyName}
-                                </span>
+                                <CompanyName name={branding.branchName || branding.companyName} />
                                 <span className="text-[10px] font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
                                     Delivery Hub
                                 </span>

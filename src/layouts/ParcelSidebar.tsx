@@ -1,7 +1,9 @@
 import React, { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { X, InboxIcon, SearchIcon, Layers, Edit, LogOut, ZapIcon, CarIcon, ArrowDownToLine, ArrowUpFromLine, Settings, HelpCircle, Building2, Wallet } from "lucide-react";
+import { X, InboxIcon, SearchIcon, Layers, Edit, LogOut, CarIcon, ArrowDownToLine, ArrowUpFromLine, Settings, HelpCircle, Building2, Wallet } from "lucide-react";
+import { CompanyName } from "../components/BrandMark";
 import { useStation } from "../contexts/StationContext";
+import { API_V2 } from "../config/api";
 import { useBranding } from "../contexts/BrandingContext";
 
 interface SidebarProps {
@@ -14,9 +16,8 @@ const navItems = [
     { label: "Parcel Intake", path: "/parcel/intake", icon: InboxIcon, roles: ["FRONTDESK", "MANAGER"] },
     { label: "Incoming Parcels", path: "/parcel/incoming", icon: ArrowDownToLine, roles: ["FRONTDESK", "MANAGER"] },
     { label: "Outgoing Parcels", path: "/parcel/outgoing", icon: ArrowUpFromLine, roles: ["FRONTDESK", "MANAGER"] },
-    { label: "Driver Tracker", path: "/parcel/driver-tracker", icon: CarIcon, roles: ["FRONTDESK", "MANAGER"] },
+    { label: API_V2 ? "Driver Payments" : "Driver Tracker", path: "/parcel/driver-tracker", icon: CarIcon, roles: ["FRONTDESK", "MANAGER"] },
     { label: "Shelf", path: "/parcel/shelf", icon: Layers, roles: ["FRONTDESK", "MANAGER"] },
-    { label: "Smart Search", path: "/parcel/smart-search", icon: ZapIcon, roles: ["FRONTDESK", "MANAGER"] },
     { label: "Edit Parcels",  path: "/parcel/edit",         icon: Edit,        roles: ["MANAGER"] },
     { label: "Counter Cash-up", path: "/parcel/cash-up", icon: Wallet, roles: ["MANAGER"] },
     { label: "Branch Settings", path: "/parcel/branch-settings", icon: Building2, roles: ["MANAGER"] },
@@ -50,9 +51,7 @@ export const ParcelSidebar: React.FC<SidebarProps> = ({ isOpen, onToggle }) => {
                                 <img className="h-[40px] w-[40px] object-cover rounded-lg shadow-lg ring-2 ring-orange-100 dark:ring-orange-900/30" alt="Logo" src="/logo-1.png" />
                             )}
                             <div className="flex flex-col">
-                                <span className="font-bold text-sm bg-gradient-to-r from-orange-600 to-orange-500 bg-clip-text text-transparent leading-tight">
-                                    {branding.branchName || branding.companyName}
-                                </span>
+                                <CompanyName name={branding.branchName || branding.companyName} />
                                 <span className="text-[10px] font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
                                     Parcel Hub
                                 </span>

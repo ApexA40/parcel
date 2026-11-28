@@ -6,6 +6,7 @@ import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { useStation } from "../contexts/StationContext";
 import { useTheme } from "../contexts/ThemeContext";
+import { API_V2 } from "../config/api";
 
 interface NavbarProps {
     onMenuClick: () => void;
@@ -15,14 +16,15 @@ const routeTitles: Record<string, { title: string; description: string }> = {
     // Parcel Hub
     "/parcel/search": { title: "Parcel Search", description: "Find parcels by recipient, phone, ID, or date range" },
     "/parcel/intake": { title: "Parcel Intake", description: "Manage parcel intake, assignments, and payments" },
-    "/parcel/smart-search": { title: "Smart Search", description: "Search parcels by customer phone number" },
     "/parcel/edit": { title: "Edit Parcels", description: "Edit parcel information and properties (Manager Only)" },
     "/parcel/transfer": { title: "Parcel Transfer", description: "Transfer parcels between stations" },
     "/parcel/incoming": { title: "Incoming Parcels", description: "View and manage incoming parcels" },
     "/parcel/outgoing": { title: "Outgoing Parcels", description: "View and manage outgoing parcels" },
     "/parcel/shelf": { title: "Shelves", description: "Manage parcel shelf locations for this office" },
     "/parcel/pickup": { title: "Pickup Request", description: "Request pickup of parcels from one location for delivery to another" },
-    "/parcel/driver-tracker": { title: "Driver Tracker", description: "Track inbound driver reconciliation" },
+    "/parcel/driver-tracker": API_V2
+        ? { title: "Driver Payments", description: "What we owe the drivers who bring parcels in, and what we've paid them" }
+        : { title: "Driver Tracker", description: "Track inbound driver reconciliation" },
     "/parcel/assignments": { title: "Package Assignments", description: "Select parcels to assign to riders" },
     "/parcel/settings": { title: "Settings", description: "Manage branch configuration and account preferences" },
     "/parcel/cash-up": { title: "Counter Cash-up", description: "Payments taken at the counter and the end-of-day count" },
@@ -33,6 +35,7 @@ const routeTitles: Record<string, { title: string; description: string }> = {
     "/delivery/assignments": { title: "Package Assignments", description: "Select parcels to assign to riders" },
     "/delivery/rider-selection": { title: "Rider Selection", description: "Select an available rider for delivery" },
     "/delivery/active": { title: "Active Deliveries", description: "View and manage ongoing deliveries" },
+    "/delivery/rider-map": { title: "Rider Map", description: "Live rider positions and route history" },
     "/delivery/reconciliation": { title: "Reconciliation", description: "Reconcile rider payments and commissions" },
     "/delivery/reconciliation-confirmation": { title: "Reconciliation Confirmation", description: "Confirm reconciliation details" },
     "/delivery/analytics": { title: "Reconciliation Analytics", description: "Analytics and insights on reconciliation" },
@@ -46,7 +49,6 @@ const routeTitles: Record<string, { title: string; description: string }> = {
     "/delivery/search": { title: "Parcel Search", description: "Find parcels by recipient, phone, ID, or date range" },
     "/delivery/pickup": { title: "Pickup Request", description: "Request pickup of parcels from one location for delivery to another" },
     "/delivery/addresses": { title: "Saved Addresses", description: "Delivery address presets with cost for this office" },
-    "/delivery/smart-search": { title: "Smart Search", description: "Search parcels by customer phone number" },
     "/delivery/settings": { title: "Settings", description: "Manage branch configuration and account preferences" },
     "/delivery/cash-up": { title: "Counter Cash-up", description: "Payments taken at the counter and the end-of-day count" },
     "/delivery/branch-settings": { title: "Branch Settings", description: "Branding, branch details, printing and station charges" },
@@ -55,6 +57,7 @@ const routeTitles: Record<string, { title: string; description: string }> = {
     // Admin Shell
     "/admin/dashboard": { title: "Admin Dashboard", description: "System-wide overview and analytics" },
     "/admin/statistics": { title: "Delivery Statistics", description: "Revenue, delivery, and rider performance built from live reconciliation records" },
+    "/admin/rider-map": { title: "Rider Map", description: "Live rider positions and route history across stations" },
     "/admin/stations": { title: "Station Management", description: "Create and manage all delivery stations" },
     "/admin/users": { title: "User Management", description: "Manage all system users across stations" },
     "/admin/parcels": { title: "System Parcel Overview", description: "Global visibility of all parcels across all stations" },
@@ -63,6 +66,9 @@ const routeTitles: Record<string, { title: string; description: string }> = {
     "/admin/rider-detail": { title: "Rider Performance", description: "Detailed monthly performance report for a rider" },
     "/admin/financial": { title: "Financial Dashboard", description: "Financial overview across all stations" },
     "/admin/financial-reports": { title: "Financial Reports", description: "Comprehensive financial analytics and insights" },
+    "/admin/partner-requests": { title: "Partner Requests", description: "Businesses asking to send parcels through you" },
+    "/admin/pricing-review": { title: "Delivery Pricing Review", description: "What deliveries cost, what customers accept, and proposed prices" },
+    "/admin/cash-reports": { title: "Cash & Driver Reports", description: "Counter cash-ups, driver payouts, POD owed to senders and follow-ups" },
     "/admin/system-logs": { title: "System Logs", description: "View system activity and audit logs" },
     "/admin/fuel-requests": { title: "Fuel Requests", description: "Manage all rider fuel requests" },
     "/admin/settings": { title: "Tenant Settings", description: "Configure branding and settings for this tenant" },

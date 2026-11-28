@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 
 import { useNavigate } from "react-router-dom";
 
@@ -12,6 +12,7 @@ import { Input } from "../../components/ui/input";
 
 import { Label } from "../../components/ui/label";
 import { GhanaPhoneInput } from "../../components/GhanaPhoneInput";
+import { DeliveryLocationPicker } from "../../components/DeliveryLocationPicker";
 import { validatePhoneNumber } from "../../utils/dataHelpers";
 
 import {
@@ -65,6 +66,10 @@ export const SendParcelsPage = () => {
   const [submittedIds, setSubmittedIds] = useState<string[]>([]);
 
   const [submitSuccess, setSubmitSuccess] = useState(false);
+  const batchKey = useRef<string | null>(null);
+  const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `k-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  // A changed batch is a new request.
+  useEffect(() => { batchKey.current = null; }, [batch]);
 
 
 
@@ -169,6 +174,15 @@ export const SendParcelsPage = () => {
     itemCost: pod && itemCost > 0 ? itemCost : undefined,
 
     pod,
+    POD: pod,
+    // Pinned drop-off point (optional).
+    ...(f.pin ? {
+      receiverLatitude: f.pin.lat,
+      receiverLongitude: f.pin.lng,
+      receiverLocationName: f.pin.name,
+      receiverPlaceId: f.pin.placeId,
+      receiverLocationSource: f.pin.source,
+    } : {}),
   };
   };
 
@@ -202,16 +216,51 @@ export const SendParcelsPage = () => {
 
     const ids: string[] = [];
 
+    // A batch goes in one all-or-nothing request when the backend supports it.
+    if (toSubmit.length > 1) {
+      const key = batchKey.current ?? (batchKey.current = newKey());
+      const batchResult = await vendorService.submitBatch(toSubmit.map(formToPayload), key);
+      if (batchResult.success && batchResult.data?.length === toSubmit.length) {
+        const created = batchResult.data.map(p => p.parcelId || "").filter(Boolean);
+        batchKey.current = null;
+        setSubmittedCount(toSubmit.length);
+        setSubmittedIds(created);
+        showToast(`Successfully saved ${toSubmit.length} parcels!`, "success");
+        setSubmitting(false);
+        setSubmitSuccess(true);
+        setForm({ ...EMPTY_FORM, senderName: vendor.name });
+        setBatch([]);
+        return;
+      }
+      if (!batchResult.unsupported) {
+        // Nothing was saved; the same key is kept so a retry can't register them twice.
+        setSubmitError(batchResult.message);
+        showToast(batchResult.message, "error");
+        setSubmitting(false);
+        return;
+      }
+      // Older backend: fall through and send one by one.
+    }
 
 
-    for (const entry of toSubmit) {
 
-      const result = await vendorService.submitParcel(formToPayload(entry));
+    for (let i = 0; i < toSubmit.length; i++) {
+
+      const entry = toSubmit[i] as SendParcelForm & { _key?: string };
+      // One key per parcel, kept on the entry, so a retry after a timeout isn't a second parcel.
+      entry._key = entry._key ?? newKey();
+      const result = await vendorService.submitParcel(formToPayload(entry), entry._key);
 
       if (!result.success || !result.data?.parcelId) {
-
-        setSubmitError(result.message);
-        showToast(result.message || "Failed to save parcel. Please try again.", "error");
+        // The ones before this were registered: take them out of the batch so a retry doesn't
+        // register them twice, and tell the partner their tracking IDs.
+        const failedName = toSubmit[i].receiverName || `parcel ${i + 1}`;
+        const msg = ids.length
+          ? `${ids.length} parcel${ids.length > 1 ? "s were" : " was"} saved (${ids.join(", ")}). The parcel for ${failedName} wasn't: ${result.message} Fix it and submit the remaining ${toSubmit.length - ids.length}.`
+          : result.message || "Failed to save parcel. Please try again.";
+        if (bulkMode && ids.length) setBatch(toSubmit.slice(i));
+        setSubmitError(msg);
+        showToast(msg, "error");
         setSubmitting(false);
 
         return;
@@ -491,6 +540,14 @@ export const SendParcelsPage = () => {
 
                   placeholder="Street, Area, City" className="border border-[#d1d1d1]" />
 
+              </div>
+
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label className="text-xs font-semibold text-neutral-800">Delivery location on the map <span className="font-normal text-gray-400">(optional, helps the rider and the price)</span></Label>
+                <DeliveryLocationPicker
+                  value={form.pin ?? null}
+                  onChange={(loc) => setForm(prev => ({ ...prev, pin: loc, receiverAddress: prev.receiverAddress || loc?.address || loc?.name || "" }))}
+                />
               </div>
 
             </div>

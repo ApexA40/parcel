@@ -44,12 +44,12 @@ function loadPaystackScript(): Promise<void> {
 }
 
 export function buildPaystackReference(): string {
-  return `MNM-DLV-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  return `PF-DLV-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 export function paystackEmailFromPhone(phone: string): string {
   const digits = phone.replace(/\D/g, "");
-  return `customer+${digits || "guest"}@mnm-delivery.local`;
+  return `customer+${digits || "guest"}@customers.parcelflow.local`;
 }
 
 export async function openPaystackPayment(params: {
@@ -60,6 +60,11 @@ export async function openPaystackPayment(params: {
   onSuccess: (reference: string) => void;
   onCancel?: () => void;
 }): Promise<void> {
+  // Sample-data mode: no real payment, pretend the customer paid.
+  if (import.meta.env.MODE === "mock") {
+    setTimeout(() => params.onSuccess(params.reference), 300);
+    return;
+  }
   const key = getPaystackPublicKey();
   if (!key) {
     throw new Error("Paystack is not configured. Add VITE_PAYSTACK_PUBLIC_KEY to your environment.");
