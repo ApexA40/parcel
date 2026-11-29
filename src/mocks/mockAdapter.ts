@@ -136,6 +136,8 @@ on("post", /^\/api-user\/login$/, ({ body }) => {
             id: HOME_OFFICE.id, name: HOME_OFFICE.name, companyId: "company-demo", code: HOME_OFFICE.code,
             address: HOME_OFFICE.address, phoneNumber: HOME_OFFICE.phoneNumber, location: HOME_OFFICE.location,
             latitude: HOME_OFFICE.latitude, longitude: HOME_OFFICE.longitude,
+            // The backend's login returns the full Office, settings included.
+            pickupChargeEnabled: (HOME_OFFICE as any).pickupChargeEnabled, pickupChargeAmount: (HOME_OFFICE as any).pickupChargeAmount, driverPayPolicy: (HOME_OFFICE as any).driverPayPolicy,
             createdAt: HOME_OFFICE.createdAt, updatedAt: HOME_OFFICE.updatedAt,
         },
     };
