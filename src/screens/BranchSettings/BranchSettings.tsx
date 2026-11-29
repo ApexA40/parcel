@@ -12,6 +12,8 @@ import frontdeskService from "../../services/frontdeskService";
 import { API_V2 } from "../../config/api";
 import { DeliveryPricingPanel } from "./DeliveryPricingPanel";
 import { verifyStationCharges } from "../../utils/verifyStationSave";
+import { useMyStation } from "../../hooks/useMyStation";
+import authService from "../../services/authService";
 import {
     AlertCircle, Building2, Clock, ImageIcon, Mail, Paintbrush,
     Phone, Printer, RotateCcw, Save, UploadCloud, Banknote, Loader,
@@ -526,9 +528,9 @@ export const BranchSettings = (): JSX.Element => {
  */
 const ChargesPanel = () => {
     const { userOfficeId, userOfficeName } = useStation();
-    const { stations, refreshLocations } = useLocations();
+    const { refreshLocations } = useLocations();
     const { showToast } = useToast();
-    const station = stations.find((st) => st.id === userOfficeId);
+    const { station, inStationList } = useMyStation();
     const [enabled, setEnabled] = useState(false);
     const [amount, setAmount] = useState("");
     const [policy, setPolicy] = useState<"ON_COLLECTION" | "ON_ARRIVAL">("ON_COLLECTION");
@@ -556,10 +558,17 @@ const ChargesPanel = () => {
         setSaving(false);
         if (res.success) {
             // Check it really stuck: the server has answered 200 before without keeping the change.
-            const problem = userOfficeId
-                ? await verifyStationCharges(userOfficeId, userOfficeName ?? "this station", { pickupChargeEnabled: enabled, pickupChargeAmount: enabled ? value : null, ...(API_V2 ? { driverPayPolicy: policy } : {}) })
-                : null;
-            if (problem) showToast(problem, "error"); else showToast("Charges saved", "success");
+            const sent = { pickupChargeEnabled: enabled, pickupChargeAmount: enabled ? value : null, ...(API_V2 ? { driverPayPolicy: policy } : {}) };
+            // Keep the login copy of this station in step, for screens that fall back to it.
+            authService.updateStoredOffice(sent);
+            if (userOfficeId && inStationList) {
+                // Check it really stuck: the server has answered 200 before without keeping the change.
+                const problem = await verifyStationCharges(userOfficeId, userOfficeName ?? "this station", sent);
+                if (problem) showToast(problem, "error"); else showToast("Charges saved", "success");
+            } else {
+                showToast("Charges saved", "success");
+                console.warn(`${userOfficeName ?? userOfficeId} isn't in GET /api/offices/locations (no location set?), so the save couldn't be read back.`);
+            }
             await refreshLocations();
         } else showToast(res.message, "error");
     };
