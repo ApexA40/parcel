@@ -207,6 +207,22 @@ class LocationService {
     }
 
     /**
+     * Read one station fresh from the server (no cache), e.g. to check that a save really stuck.
+     */
+    async getStationFresh(stationId: string): Promise<Station | null> {
+        try {
+            const r = await this.apiClientOffices.get<Location[]>('/locations', { params: { _: Date.now() } });
+            for (const loc of r.data ?? []) {
+                const st = (loc.offices ?? []).find((o) => o.id === stationId);
+                if (st) return st;
+            }
+            return null;
+        } catch {
+            return null;
+        }
+    }
+
+    /**
      * Get all stations (offices) from all locations
      */
     async getAllStations(): Promise<{ success: boolean; message: string; data?: Station[] }> {
