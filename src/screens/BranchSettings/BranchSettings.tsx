@@ -11,6 +11,7 @@ import { useLocation as useLocations } from "../../contexts/LocationContext";
 import frontdeskService from "../../services/frontdeskService";
 import { API_V2 } from "../../config/api";
 import { DeliveryPricingPanel } from "./DeliveryPricingPanel";
+import { verifyStationCharges } from "../../utils/verifyStationSave";
 import {
     AlertCircle, Building2, Clock, ImageIcon, Mail, Paintbrush,
     Phone, Printer, RotateCcw, Save, UploadCloud, Banknote, Loader,
@@ -554,7 +555,11 @@ const ChargesPanel = () => {
         const res = await frontdeskService.updateStationPickupCharge(enabled, enabled ? value : null, API_V2 ? policy : undefined);
         setSaving(false);
         if (res.success) {
-            showToast("Charges saved", "success");
+            // Check it really stuck: the server has answered 200 before without keeping the change.
+            const problem = userOfficeId
+                ? await verifyStationCharges(userOfficeId, userOfficeName ?? "this station", { pickupChargeEnabled: enabled, pickupChargeAmount: enabled ? value : null, ...(API_V2 ? { driverPayPolicy: policy } : {}) })
+                : null;
+            if (problem) showToast(problem, "error"); else showToast("Charges saved", "success");
             await refreshLocations();
         } else showToast(res.message, "error");
     };

@@ -13,6 +13,25 @@ These few things remain, most important first.
 
 ---
 
+## 0. Bug: pickup charge doesn't stay saved (urgent)
+
+**What happens:** a manager saves the pickup charge in Branch Settings → Charges (`PUT /api-frontdesk/office/pickup-charge`), and the server answers **200**. After a page refresh, the charge is back to its old value. The admin save (`PUT /api-admin/office/{id}`) may be affected the same way.
+
+**What we ruled out on the frontend:**
+- The frontend sends `{ pickupChargeEnabled, pickupChargeAmount, driverPayPolicy }`, exactly as `PickupChargeRequest` documents.
+- After saving, it reloads `GET /api/offices/locations` fresh; the browser doesn't cache it (the server sends `no-store`).
+
+So the stations list comes back with the old values.
+
+**Please check:**
+1. **Saved fields:** does the PUT actually write `pickupChargeEnabled`, `pickupChargeAmount` and `driverPayPolicy` to the office record? For example, is the update DTO copied onto the entity, and is the entity then saved?
+2. **Which station:** does it update the right office? It must be the caller's station. A manager linked to several stations (`officeIds`) must get the station they're working in, not, say, the first in the list.
+3. **Caching:** is `GET /api/offices/locations` cached on the server (`@Cacheable` or similar)? If so, clear that cache on every office update.
+
+**Frontend check:** the screen now re-reads the station after every save. If the server still returns the old value, it shows: "The server said it saved, but it still returns pickup charge OFF for <station> (you set …)". The browser console logs what was sent and what came back.
+
+---
+
 ## 1. Company name on customer parcels
 
 The customer portal (`/receive`) is ParcelFlow-branded and serves every company, so each parcel must say which company it's from ("Sent through M&M Delivery · Accra Central").

@@ -1,3 +1,4 @@
+import { verifyStationCharges } from "../../../utils/verifyStationSave";
 import { useState, useEffect, useMemo } from "react";
 import { Plus, MapPin, X, Loader, Building2, Edit2, Trash2, AlertTriangle, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react";
 import { API_V2 } from "../../../config/api";
@@ -280,7 +281,11 @@ export const StationManagement = (): JSX.Element => {
             showToast(res.message, "error");
             return;
         }
-        showToast(`Station "${stationFormData.name}" updated successfully!`, "success");
+        const problem = await verifyStationCharges(editingStation.id, stationFormData.name, {
+            pickupChargeEnabled: pickupEnabled, pickupChargeAmount: pickupEnabled ? amount : null, ...(API_V2 ? { driverPayPolicy: payPolicy } : {}),
+        });
+        if (problem) showToast(problem, "error");
+        else showToast(`Station "${stationFormData.name}" updated successfully!`, "success");
         setShowEditStationModal(false);
         setEditingStation(null);
         setStationFormData({ name: "", code: "", address: "", managerName: "", locationId: "" });
