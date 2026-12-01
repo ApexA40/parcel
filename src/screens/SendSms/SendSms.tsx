@@ -1,5 +1,7 @@
 import { useMemo, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, Info, Loader2, MessageSquareText, Send, Users, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Info, Loader2, MessageSquareText, PackagePlus, Send, Users, XCircle } from "lucide-react";
+import { ImportFromParcels } from "./ImportFromParcels";
+import { mergeNumbers } from "../../utils/smsAudience";
 import { Button } from "../../components/ui/button";
 import { useToast } from "../../components/ui/toast";
 import smsService from "../../services/smsService";
@@ -25,6 +27,7 @@ export const SendSms = (): JSX.Element => {
     // The exact message + list last sent successfully: sending it again needs a deliberate click.
     const [lastSent, setLastSent] = useState<string | null>(null);
     const inFlight = useRef(false);
+    const [importing, setImporting] = useState(false);
 
     const numbers = useMemo(() => parsePhoneList(numbersText), [numbersText]);
     const summary = useMemo(() => listSummary(numbers), [numbers]);
@@ -72,10 +75,25 @@ export const SendSms = (): JSX.Element => {
 
     return (
         <div className="mx-auto max-w-5xl space-y-5 px-4 py-6 sm:px-6 lg:px-8">
+            {importing && (
+                <ImportFromParcels
+                    alreadyCount={summary.unique}
+                    onClose={() => setImporting(false)}
+                    onAdd={(incoming) => {
+                        const { merged, added, skipped } = mergeNumbers(numbers, incoming);
+                        setNumbersText(merged.join("\n"));
+                        setImporting(false);
+                        showToast(`Added ${added} number${added === 1 ? "" : "s"}${skipped ? ` (${skipped} already in the list)` : ""}`, "success");
+                    }}
+                />
+            )}
             <div className="grid gap-5 lg:grid-cols-2">
                 {/* Recipients */}
                 <section className="flex flex-col rounded-xl border border-[#e5e7eb] bg-white p-4 sm:p-5">
-                    <label htmlFor="sms-numbers" className="flex items-center gap-2 text-sm font-semibold text-neutral-800"><Users className="h-4 w-4 text-[#ea690c]" />Phone numbers</label>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <label htmlFor="sms-numbers" className="flex items-center gap-2 text-sm font-semibold text-neutral-800"><Users className="h-4 w-4 text-[#ea690c]" />Phone numbers</label>
+                        <Button type="button" size="sm" variant="outline" disabled={sending} onClick={() => setImporting(true)} className="ml-auto h-8 border-[#ea690c] text-[#ea690c] hover:bg-orange-50"><PackagePlus className="mr-1.5 h-4 w-4" />Import from parcels</Button>
+                    </div>
                     <p className="mt-1 text-xs text-[#6b7280]">Paste or type numbers separated by commas, spaces or new lines. Any Ghana format works: 0241234567, 233241234567 or +233241234567.</p>
                     <textarea
                         id="sms-numbers"
