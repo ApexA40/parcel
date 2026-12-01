@@ -1,4 +1,6 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useStation } from "../../contexts/StationContext";
+import { clearSmsDraft, loadSmsDraft, saveSmsDraft } from "../../utils/smsDraft";
 import { AlertTriangle, CheckCircle2, Info, Loader2, MessageSquareText, PackagePlus, Send, Users, XCircle } from "lucide-react";
 import { ImportFromParcels } from "./ImportFromParcels";
 import { mergeNumbers } from "../../utils/smsAudience";
@@ -19,8 +21,39 @@ type Outcome =
  */
 export const SendSms = (): JSX.Element => {
     const { showToast } = useToast();
-    const [numbersText, setNumbersText] = useState("");
-    const [message, setMessage] = useState("");
+    const { currentUser } = useStation();
+    const userId = (currentUser as any)?.id ?? (currentUser as any)?.userId ?? null;
+    // Draft kept in this browser, per user: restored when they come back to the page.
+    const [initialDraft] = useState(() => loadSmsDraft(userId));
+    const [numbersText, setNumbersText] = useState(initialDraft?.numbersText ?? "");
+    const [message, setMessage] = useState(initialDraft?.message ?? "");
+    const [draftSavedAt, setDraftSavedAt] = useState<number | null>(initialDraft?.savedAt ?? null);
+    const restoredShown = useRef(false);
+    useEffect(() => {
+        if (initialDraft && !restoredShown.current) {
+            restoredShown.current = true;
+            showToast("Your unsent SMS draft was restored", "info");
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+    // What was last sent successfully, so a pending save doesn't bring the draft back.
+    const sentDraft = useRef<string | null>(null);
+    useEffect(() => {
+        const t = setTimeout(() => {
+            if (sentDraft.current === `${numbersText}\u0000${message}`) return;
+            if (saveSmsDraft(userId, numbersText, message)) setDraftSavedAt(numbersText.trim() || message.trim() ? Date.now() : null);
+        }, 400);
+        return () => clearTimeout(t);
+    }, [userId, numbersText, message]);
+    const discardDraft = () => {
+        if ((numbersText.trim() || message.trim()) && !window.confirm("Clear the numbers and the message?")) return;
+        clearSmsDraft(userId);
+        setNumbersText("");
+        setMessage("");
+        setDraftSavedAt(null);
+        setOutcome(null);
+        setFieldErrors({});
+    };
     const [sending, setSending] = useState(false);
     const [outcome, setOutcome] = useState<Outcome | null>(null);
     const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -58,6 +91,10 @@ export const SendSms = (): JSX.Element => {
             setOutcome({ kind: "sent", data: r.data });
             if (d.ok) {
                 setLastSent(signature);
+                // Sent: the stored draft isn't needed any more (the screen keeps showing it until they leave).
+                sentDraft.current = `${numbersText}\u0000${message}`;
+                clearSmsDraft(userId);
+                setDraftSavedAt(null);
                 showToast(d.headline, "success");
                 if (d.rejectedWarning) showToast(d.rejectedWarning, "warning");
             } else {
@@ -142,6 +179,13 @@ export const SendSms = (): JSX.Element => {
                     {fieldErrors.message && <p className="mt-1.5 text-xs font-medium text-red-600">{fieldErrors.message}</p>}
                 </section>
             </div>
+
+            {(numbersText.trim() || message.trim()) && (
+                <div className="-mb-2 flex items-center justify-end gap-3 text-xs text-[#6b7280]">
+                    {draftSavedAt && !alreadySent && <span>Draft saved {new Date(draftSavedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}. It stays here if you leave the page.</span>}
+                    <button type="button" onClick={discardDraft} disabled={sending} className="font-medium text-[#ea690c] hover:underline">Clear all</button>
+                </div>
+            )}
 
             {/* Send */}
             <div className="flex flex-col gap-3 rounded-xl border border-[#e5e7eb] bg-white p-4 sm:flex-row sm:items-center">
