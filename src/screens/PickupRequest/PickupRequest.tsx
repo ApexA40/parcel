@@ -1,3 +1,4 @@
+import { useMyStation } from "../../hooks/useMyStation";
 import { useEffect, useState } from "react";
 import {
   MapPinIcon,
@@ -15,8 +16,6 @@ import { Textarea } from "../../components/ui/textarea";
 import { useToast } from "../../components/ui/toast";
 import { validatePhoneNumber, normalizePhoneNumber } from "../../utils/dataHelpers";
 import authService from "../../services/authService";
-import { useStation } from "../../contexts/StationContext";
-import { useLocation as useLocations } from "../../contexts/LocationContext";
 import frontdeskService, { type ParcelRequest } from "../../services/frontdeskService";
 import { DeliveryLocationPicker, type DeliveryLocation } from "../../components/DeliveryLocationPicker";
 
@@ -54,9 +53,7 @@ export const PickupRequest = (): JSX.Element => {
 
   // Station pickup charge (handoff Part J). undefined = not configured yet (older backend):
   // keep the manual box. false = this station doesn't charge. true = pre-fill the amount.
-  const { userOfficeId } = useStation();
-  const { stations } = useLocations();
-  const station = stations.find((st) => st.id === userOfficeId);
+  const { station } = useMyStation();
   const chargeMode: "manual" | "off" | "on" =
     station?.pickupChargeEnabled === true ? "on" : station?.pickupChargeEnabled === false ? "off" : "manual";
   const stationCharge = chargeMode === "on" ? Number(station?.pickupChargeAmount ?? 0) : undefined;

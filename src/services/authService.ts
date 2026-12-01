@@ -288,6 +288,17 @@ class AuthService {
     }
 
     /**
+     * Update the stored copy of the user's own station (from login) after a save, e.g. the pickup
+     * charge, so screens that fall back to it show the new values. Tells listeners it changed.
+     */
+    updateStoredOffice(patch: Record<string, unknown>): void {
+        const user = this.getUser();
+        if (!user?.office) return;
+        this.setUser({ ...user, office: { ...user.office, ...patch } });
+        window.dispatchEvent(new Event("pf-office-updated"));
+    }
+
+    /**
      * Check if user is authenticated
      */
     isAuthenticated(): boolean {

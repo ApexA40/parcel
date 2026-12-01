@@ -136,6 +136,8 @@ on("post", /^\/api-user\/login$/, ({ body }) => {
             id: HOME_OFFICE.id, name: HOME_OFFICE.name, companyId: "company-demo", code: HOME_OFFICE.code,
             address: HOME_OFFICE.address, phoneNumber: HOME_OFFICE.phoneNumber, location: HOME_OFFICE.location,
             latitude: HOME_OFFICE.latitude, longitude: HOME_OFFICE.longitude,
+            // The backend's login returns the full Office, settings included.
+            pickupChargeEnabled: (HOME_OFFICE as any).pickupChargeEnabled, pickupChargeAmount: (HOME_OFFICE as any).pickupChargeAmount, driverPayPolicy: (HOME_OFFICE as any).driverPayPolicy,
             createdAt: HOME_OFFICE.createdAt, updatedAt: HOME_OFFICE.updatedAt,
         },
     };
@@ -256,6 +258,43 @@ on("get", /^\/api-frontdesk\/counter-collections$/, ({ params }) => {
     return COUNTER_COLLECTIONS.filter((c) => localDay(c.pickedUpAt) === day);
 });
 registerDriverPayments(on, { driverAssignments: DRIVER_ASSIGNMENTS, findParcel, officeId: HOME_OFFICE.id, page });
+// ── Bulk SMS (POST /api-call-center/sms), ADMIN, MANAGER and CALLCENTER only ──
+// Test switches in the message: "#nocredit" → not accepted (out of credit), "#down" → 502, "#reject" → 1 rejected.
+on("post", /^\/api-call-center\/sms$/, ({ body, config }) => {
+    const auth = String(config?.headers?.Authorization ?? (config?.headers as any)?.get?.("Authorization") ?? "");
+    const role = auth.replace(/^Bearer mock-token-/, "").toUpperCase();
+    if (!["ADMIN", "MANAGER", "CALLCENTER", "CALLER"].includes(role)) throw { status: 403, message: "You don't have permission to send SMS" };
+    const message = String(body?.message ?? "");
+    const list: string[] = Array.isArray(body?.phoneNumbers) ? body.phoneNumbers : [];
+    const errors: Record<string, string> = {};
+    if (!message.trim()) errors.message = "Message is required";
+    else if (message.length > 918) errors.message = "Message must be at most 918 characters";
+    if (list.length < 1) errors.phoneNumbers = "Add at least one phone number";
+    else if (list.length > 1000) errors.phoneNumbers = "At most 1000 phone numbers";
+    if (Object.keys(errors).length) { const e: any = { status: 400, message: "Validation failed" }; e.data = errors; throw e; }
+    if (message.includes("#down")) throw { status: 502, message: "The SMS service is unreachable. Try again later." };
+    const invalid: string[] = [];
+    const seen = new Set<string>();
+    let dups = 0;
+    list.forEach((raw) => {
+        const d = String(raw).replace(/\D/g, "");
+        const local = d.startsWith("233") ? d.slice(3) : d.startsWith("0") ? d.slice(1) : d;
+        if (!/^[2-9]\d{8}$/.test(local)) { invalid.push(String(raw)); return; }
+        const n = `+233${local}`;
+        if (seen.has(n)) dups++; else seen.add(n);
+    });
+    const recipients = [...seen];
+    if (message.includes("#nocredit")) return { accepted: false, recipients, invalidNumbers: invalid, duplicatesRemoved: dups, providerStatus: "error", providerCode: "2001", providerMessage: "Insufficient balance. Top up your SMS credit and try again.", totalSent: null, totalRejected: null, numbersSent: null, creditUsed: null, creditLeft: 0 };
+    const rejected = message.includes("#reject") && recipients.length > 1 ? 1 : 0;
+    const pages = Math.ceil(message.length / 160);
+    return {
+        accepted: true, recipients, invalidNumbers: invalid, duplicatesRemoved: dups,
+        providerStatus: "success", providerCode: "2000", providerMessage: "Messages sent successfully",
+        totalSent: recipients.length - rejected, totalRejected: rejected, numbersSent: recipients.slice(rejected),
+        creditUsed: (recipients.length - rejected) * pages, creditLeft: 1500 - (recipients.length - rejected) * pages,
+    };
+});
+
 // ── Admin money checks (backend: integrity, duplicates, POD payouts) ──
 const ISSUES: any[] = [];
 on("get", /^\/api-admin\/driver-payments\/integrity$/, () => ISSUES);
@@ -785,7 +824,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
         } catch (e: any) {
             if (typeof e?.status !== "number") throw e;
             const err: any = new Error(`Request failed with status code ${e.status}`);
-            err.response = respond(e.status, config.url?.includes("/riders/device") ? e.message : { message: e.message });
+            err.response = respond(e.status, config.url?.includes("/riders/device") ? e.message : { message: e.message, ...(e.data !== undefined ? { data: e.data } : {}) });
             err.config = config;
             throw err;
         }
