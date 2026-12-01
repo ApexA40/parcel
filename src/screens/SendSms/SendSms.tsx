@@ -118,7 +118,8 @@ export const SendSms = (): JSX.Element => {
                     onClose={() => setImporting(false)}
                     onAdd={(incoming) => {
                         const { merged, added, skipped } = mergeNumbers(numbers, incoming);
-                        setNumbersText(merged.join("\n"));
+                        // One comma-separated list (commas, spaces and new lines all work when sending).
+                        setNumbersText(merged.join(", "));
                         setImporting(false);
                         showToast(`Added ${added} number${added === 1 ? "" : "s"}${skipped ? ` (${skipped} already in the list)` : ""}`, "success");
                     }}
@@ -138,7 +139,7 @@ export const SendSms = (): JSX.Element => {
                         onChange={(e) => { setNumbersText(e.target.value); setFieldErrors((f) => ({ ...f, phoneNumbers: "" })); }}
                         disabled={sending}
                         rows={9}
-                        placeholder={"0241234567\n0201112233, +233551234567"}
+                        placeholder="0241234567, 0201112233, +233551234567"
                         className={`mt-3 w-full flex-1 resize-y rounded-lg border px-3 py-2 font-mono text-sm outline-none focus:border-[#ea690c] focus:ring-2 focus:ring-orange-100 ${fieldErrors.phoneNumbers ? "border-red-400" : "border-[#d1d1d1]"}`}
                     />
                     <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
