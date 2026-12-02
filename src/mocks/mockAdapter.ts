@@ -12,6 +12,7 @@ import API_BASE_URL from "../config/api";
 import { registerDriverPayments, driverCashOn } from "./driverPaymentsMock";
 import { registerCustomer } from "./customerMock";
 import { registerVendor } from "./vendorMock";
+import { registerFleet, fleetCheckAssignable } from "./fleetMock";
 import { DEFAULT_PRICE_TABLE, estimateRoadKm, quoteFromTable, type DeliveryPriceTable } from "../utils/deliveryPricing";
 import { analyzeOffTask, checkDeliveries, normalizePoints, summarize, type DeliveryStop } from "../screens/RiderMap/trackUtils";
 
@@ -399,6 +400,7 @@ on("post", /^\/api-frontdesk\/delivery-pricing\/quote$/, ({ body }) => {
     return mockDeliveryQuote(HOME_OFFICE.id, body.latitude, body.longitude, body.weightKg, body.fragile);
 });
 registerVendor(on, { parcels: PARCELS, offices: OFFICES, page, serialize: serializeParcel });
+registerFleet(on, { riders: RIDERS as any, offices: OFFICES as any, homeOfficeId: HOME_OFFICE.id, assignments: ASSIGNMENTS as any });
 registerCustomer(on, { parcels: PARCELS, offices: OFFICES, serialize: serializeParcel, quote: (officeId: string, lat: number, lng: number, kg?: number) => mockDeliveryQuote(officeId, lat, lng, kg).price });
 
 // Everything through the drawer for a day: counter takings in, driver cash payouts and advances out.
@@ -473,6 +475,8 @@ on("post", /^\/api-frontdesk\/counter-cashup\/adjustments$/, ({ body }) => {
     return rec;
 });
 on("post", /^\/api-frontdesk\/assign-parcels$/, ({ body }) => {
+    // Proposed (fleet spec): under the BLOCK inspection policy the server refuses unready riders.
+    fleetCheckAssignable(body?.riderId ?? "rider-1");
     const ids: string[] = body?.parcelIds ?? [];
     const parcels = ids.map(findParcel).filter(Boolean) as MockParcel[];
     parcels.forEach((p) => (p.parcelAssigned = true));

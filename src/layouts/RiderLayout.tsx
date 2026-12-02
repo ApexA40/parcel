@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { LogOut, Package, History, Wallet, Fuel, Building2, Mail } from "lucide-react";
+import { LogOut, Package, History, Wallet, Fuel, Building2, Mail, Bike } from "lucide-react";
 import { useStation } from "../contexts/StationContext";
 import { UpdateNotificationPopup } from "../components/UpdateNotificationPopup";
 import { BottomSheet, initials } from "../components/rider/RiderUI";
@@ -15,6 +15,7 @@ const TABS = [
     { path: "/rider/dashboard", label: "Deliveries", title: "My deliveries", icon: Package },
     { path: "/rider/history", label: "History", title: "Delivery history", icon: History },
     { path: "/rider/earnings", label: "Earnings", title: "Earnings", icon: Wallet },
+    { path: "/rider/vehicle", label: "My bike", title: "My bike", icon: Bike },
     { path: "/rider/fuel-request", label: "Fuel", title: "Fuel requests", icon: Fuel },
 ];
 
@@ -140,7 +141,7 @@ export const RiderLayout: React.FC<RiderLayoutProps> = ({ children }) => {
                 className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-black/5 pb-[env(safe-area-inset-bottom)]"
                 aria-label="Rider"
             >
-                <div className="mx-auto max-w-md sm:max-w-xl grid grid-cols-4">
+                <div className="mx-auto max-w-md sm:max-w-xl grid grid-cols-5">
                     {TABS.map((t) => {
                         const on = t === active;
                         return (
