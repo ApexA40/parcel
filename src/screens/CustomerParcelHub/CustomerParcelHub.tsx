@@ -103,9 +103,6 @@ export const CustomerParcelHub = (): JSX.Element => {
 
   useEffect(() => {
     fetchOfficeNameMap().then(setOfficeNames);
-    import("virtual:pwa-register").then(({ registerSW }) => {
-      registerSW({ immediate: true });
-    });
   }, []);
 
   useEffect(() => {

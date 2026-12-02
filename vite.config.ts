@@ -12,7 +12,9 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: "prompt",
+      // A new deploy replaces the old one by itself. With "prompt" and no prompt anywhere in the
+      // app, browsers kept serving the old version and new screens never appeared.
+      registerType: "autoUpdate",
       injectRegister: false,
       includeAssets: ["parcelflow-icon.svg", "parcelflow-icon-192.png", "apple-touch-icon.png"],
       manifest: {
@@ -51,9 +53,13 @@ export default defineConfig({
         navigateFallback: "/index.html",
         navigateFallbackDenylist: [/^\/api/],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
+        skipWaiting: true,
+        clientsClaim: true,
+        cleanupOutdatedCaches: true,
       },
       devOptions: {
-        enabled: true,
+        // Off in development, so local edits are never served from an old cache.
+        enabled: false,
       },
     }),
   ],
