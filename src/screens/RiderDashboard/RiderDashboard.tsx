@@ -14,6 +14,8 @@ import {
     Route,
 } from "lucide-react";
 import { mapsRouteLinks, formatMinutes } from "../../utils/routePlan";
+import { startNavigation } from "../../native/navigation";
+import { setRiderHasWork } from "../../native/riderTracking";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { formatPhoneNumber, formatCurrency } from "../../utils/dataHelpers";
@@ -313,6 +315,9 @@ export const RiderDashboard = (): JSX.Element => {
         return Array.from(seen.values());
     }, [activeAssignments]);
     const unpinnedOpen = activeAssignments.length - routeStops.length;
+    const nextStop = routeStops[0];
+    // Android app: phone GPS runs only while the rider has deliveries in hand.
+    useEffect(() => { setRiderHasWork(activeAssignments.length > 0); }, [activeAssignments.length]);
 
     // Calculate total amount to collect from active assignments
     const totalAmountToCollect = useMemo(() => {
@@ -487,8 +492,20 @@ export const RiderDashboard = (): JSX.Element => {
                             </p>
                         </div>
                     </div>
+                    {nextStop && (
+                        <button
+                            type="button"
+                            onClick={() => void startNavigation({ lat: nextStop.parcel.receiverLatitude!, lng: nextStop.parcel.receiverLongitude! })}
+                            className="mt-2.5 w-full min-h-11 rounded-xl bg-[#ea690c] px-3 py-2 text-white text-sm font-semibold flex items-center justify-center gap-2 active:scale-[0.98]"
+                        >
+                            <Navigation className="w-4 h-4 shrink-0" />
+                            <span className="truncate">
+                                Navigate to next stop{nextStop.parcel.receiverName ? ` · ${nextStop.parcel.receiverName}` : ""}
+                            </span>
+                        </button>
+                    )}
                     <div
-                        className={`mt-2.5 grid gap-2 ${routeLinks.length > 1 ? "grid-cols-2" : "grid-cols-1"}`}
+                        className={`mt-2 grid gap-2 ${routeLinks.length > 1 ? "grid-cols-2" : "grid-cols-1"}`}
                         title={routeLinks.length > 1 ? "Google Maps takes a few stops per trip, so the route opens in parts." : undefined}
                     >
                         {routeLinks.map((l) => (
@@ -497,10 +514,10 @@ export const RiderDashboard = (): JSX.Element => {
                                 href={l.href}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="h-9 rounded-xl bg-neutral-900 text-white text-sm font-semibold flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                                className="h-9 rounded-xl border border-gray-200 bg-white text-neutral-800 text-sm font-semibold flex items-center justify-center gap-1.5 active:scale-[0.98]"
                             >
-                                <Navigation className="w-4 h-4" />
-                                {routeLinks.length === 1 ? "Start route" : `Stops ${l.from}–${l.to}`}
+                                <Route className="w-4 h-4" />
+                                {routeLinks.length === 1 ? "Whole route in Maps" : `Stops ${l.from}–${l.to}`}
                             </a>
                         ))}
                     </div>

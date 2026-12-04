@@ -1,11 +1,15 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { LogOut, Package, History, Wallet, Fuel, Building2, Mail } from "lucide-react";
+import { LogOut, Package, History, Wallet, Fuel, Building2, Mail, Bike, MapPinOff } from "lucide-react";
 import { useStation } from "../contexts/StationContext";
 import { UpdateNotificationPopup } from "../components/UpdateNotificationPopup";
 import { BottomSheet, initials } from "../components/rider/RiderUI";
 import riderService, { RiderStatus } from "../services/riderService";
 import { useToast } from "../components/ui/toast";
+import authService from "../services/authService";
+import { isNativeApp } from "../native/platform";
+import { giveLocationConsent, onTrackingState, openLocationSettings, retryTracking, setRiderOnline, stopRiderTracking, trackingState, type TrackingState } from "../native/riderTracking";
+import { registerPush, unregisterPush } from "../native/push";
 
 interface RiderLayoutProps {
     children: React.ReactNode;
@@ -15,6 +19,7 @@ const TABS = [
     { path: "/rider/dashboard", label: "Deliveries", title: "My deliveries", icon: Package },
     { path: "/rider/history", label: "History", title: "Delivery history", icon: History },
     { path: "/rider/earnings", label: "Earnings", title: "Earnings", icon: Wallet },
+    { path: "/rider/vehicle", label: "My bike", title: "My bike", icon: Bike },
     { path: "/rider/fuel-request", label: "Fuel", title: "Fuel requests", icon: Fuel },
 ];
 
@@ -53,7 +58,24 @@ export const RiderLayout: React.FC<RiderLayoutProps> = ({ children }) => {
 
     const active = TABS.find((t) => location.pathname.startsWith(t.path)) ?? TABS[0];
 
-    const handleLogout = () => {
+    // Android app: phone GPS while online with deliveries, and push notifications.
+    const native = isNativeApp();
+    const [tracking, setTracking] = useState<TrackingState>(trackingState);
+    const [consentLater, setConsentLater] = useState(false);
+    useEffect(() => onTrackingState(setTracking), []);
+    useEffect(() => { setRiderOnline(online); }, [online]);
+    useEffect(() => { void registerPush((path) => navigate(path)); }, [navigate]);
+    // Coming back from the phone's settings: try again.
+    useEffect(() => {
+        if (!native) return;
+        const onVisible = () => { if (document.visibilityState === "visible") retryTracking(); };
+        document.addEventListener("visibilitychange", onVisible);
+        return () => document.removeEventListener("visibilitychange", onVisible);
+    }, [native]);
+
+    const handleLogout = async () => {
+        const token = authService.getToken();
+        await Promise.allSettled([stopRiderTracking(), unregisterPush(token)]);
         logout();
         navigate("/login");
     };
@@ -75,13 +97,13 @@ export const RiderLayout: React.FC<RiderLayoutProps> = ({ children }) => {
     return (
         <div
             className="min-h-[100dvh] bg-[#f5f4f1] text-neutral-900"
-            style={{ ["--rider-bar" as string]: barHidden ? "0px" : "calc(3.5rem + env(safe-area-inset-top))" }}
+            style={{ ["--rider-bar" as string]: barHidden ? "0px" : "calc(3.5rem + var(--safe-area-inset-top,env(safe-area-inset-top)))" }}
         >
             <UpdateNotificationPopup />
 
             {/* App bar */}
             <header
-                className={`sticky top-0 z-40 bg-white/90 backdrop-blur border-b border-black/5 pt-[env(safe-area-inset-top)] transition-transform duration-200 motion-reduce:transition-none ${barHidden ? "-translate-y-full" : ""}`}
+                className={`sticky top-0 z-40 bg-white/90 backdrop-blur border-b border-black/5 pt-[var(--safe-area-inset-top,env(safe-area-inset-top))] transition-transform duration-200 motion-reduce:transition-none ${barHidden ? "-translate-y-full" : ""}`}
             >
                 <div className="mx-auto max-w-5xl h-14 px-4 flex items-center gap-3">
                     <img src="/logo-1.png" alt="M&M" className="h-8 w-8 rounded-lg object-cover shadow-sm" />
@@ -131,16 +153,44 @@ export const RiderLayout: React.FC<RiderLayoutProps> = ({ children }) => {
                 </div>
             </header>
 
-            <main className="mx-auto max-w-md sm:max-w-xl lg:max-w-3xl px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+6rem)] lg:pb-10">
+            {native && online && tracking === "consent" && consentLater && (
+                <div className="mx-auto max-w-md sm:max-w-xl lg:max-w-3xl px-4 pt-3">
+                    <button onClick={() => setConsentLater(false)} className="flex w-full items-center gap-3 rounded-2xl bg-amber-50 px-4 py-3 text-left text-sm text-amber-900 ring-1 ring-amber-200">
+                        <MapPinOff className="h-5 w-5 shrink-0" />
+                        <span className="flex-1">Location sharing is off. <span className="font-semibold underline">Turn it on</span></span>
+                    </button>
+                </div>
+            )}
+
+            {native && online && (tracking === "denied" || tracking === "error") && (
+                <div role="alert" className="mx-auto max-w-md sm:max-w-xl lg:max-w-3xl px-4 pt-3">
+                    <div className="flex items-start gap-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
+                        <MapPinOff className="mt-0.5 h-5 w-5 shrink-0" />
+                        <div className="min-w-0 flex-1">
+                            <p className="font-semibold">{tracking === "denied" ? "Location is off for ParcelFlow" : "Can't read your location"}</p>
+                            <p className="mt-0.5 text-amber-800">
+                                {tracking === "denied"
+                                    ? "Allow location (“Allow all the time” or “While using the app”) so your station can follow your deliveries."
+                                    : "Turn on location (GPS) on your phone."}
+                            </p>
+                            <button onClick={() => void openLocationSettings()} className="mt-2 h-9 rounded-xl bg-amber-900 px-3 text-xs font-semibold text-white active:scale-[0.98]">
+                                Open settings
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            <main className="mx-auto max-w-md sm:max-w-xl lg:max-w-3xl px-4 pt-3 pb-[calc(var(--safe-area-inset-bottom,env(safe-area-inset-bottom))+6rem)] lg:pb-10">
                 {children}
             </main>
 
             {/* Bottom tab bar */}
             <nav
-                className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-black/5 pb-[env(safe-area-inset-bottom)]"
+                className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-black/5 pb-[var(--safe-area-inset-bottom,env(safe-area-inset-bottom))]"
                 aria-label="Rider"
             >
-                <div className="mx-auto max-w-md sm:max-w-xl grid grid-cols-4">
+                <div className="mx-auto max-w-md sm:max-w-xl grid grid-cols-5">
                     {TABS.map((t) => {
                         const on = t === active;
                         return (
@@ -162,6 +212,27 @@ export const RiderLayout: React.FC<RiderLayoutProps> = ({ children }) => {
                 </div>
             </nav>
 
+            <BottomSheet open={native && online && tracking === "consent" && !consentLater} onClose={() => setConsentLater(true)} title="Share your location while you deliver">
+                <div className="space-y-3 pb-2 text-sm text-gray-700">
+                    <p>
+                        While you're <strong>online and have deliveries</strong>, ParcelFlow records your phone's location, also when the app is
+                        closed or the screen is off, and sends it to your station.
+                    </p>
+                    <ul className="list-disc space-y-1 pl-5">
+                        <li>Your station sees where you are and the route you rode, to plan deliveries and help if something goes wrong.</li>
+                        <li>A notification shows whenever your location is being shared.</li>
+                        <li>It stops when you go offline, finish your deliveries or log out.</li>
+                    </ul>
+                    <p className="text-gray-500">Next, Android will ask for permission. Choose “While using the app” or “Allow all the time”, and allow notifications.</p>
+                </div>
+                <button onClick={() => { setConsentLater(false); giveLocationConsent(); }} className="mt-3 w-full h-12 rounded-2xl bg-[#ea690c] text-white font-semibold text-sm active:scale-[0.99]">
+                    Continue
+                </button>
+                <button onClick={() => setConsentLater(true)} className="mt-2 mb-2 w-full h-12 rounded-2xl border border-gray-200 font-semibold text-sm active:scale-[0.99]">
+                    Not now
+                </button>
+            </BottomSheet>
+
             <BottomSheet open={profileOpen} onClose={() => setProfileOpen(false)} title="Profile">
                 <div className="flex items-center gap-4 pb-4">
                     <div className="h-14 w-14 rounded-full bg-gray-200 text-gray-700 text-lg font-bold flex items-center justify-center">
@@ -171,6 +242,7 @@ export const RiderLayout: React.FC<RiderLayoutProps> = ({ children }) => {
                         <p className="font-bold text-lg truncate">{currentUser?.name ?? "Rider"}</p>
                         <p className="text-sm text-gray-500">
                             {online ? "Online · receiving deliveries" : "Offline"}
+                            {native && online && tracking === "on" && " · sharing location"}
                         </p>
                     </div>
                 </div>
