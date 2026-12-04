@@ -1,6 +1,7 @@
 import { FleetHub } from "./screens/Fleet/FleetHub";
 import { RiderVehicle } from "./screens/RiderVehicle/RiderVehicle";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { isNativeApp } from "./native/platform";
 import { StationProvider } from "./contexts/StationContext";
 import { LocationProvider } from "./contexts/LocationContext";
 import { UserProvider } from "./contexts/UserContext";
@@ -124,7 +125,7 @@ export const App = (): JSX.Element => {
                               <Route path="/partner/*" element={<ProtectedRoute allowedRoles={["VENDOR"]}><PartnerPortal /></ProtectedRoute>} />
 
                               {/* ── Root / Marketing ── */}
-                              <Route path="/" element={<Landing />} />
+                              <Route path="/" element={isNativeApp() ? <Navigate to="/login" replace /> : <Landing />} />
                               <Route path="/signup" element={<Signup />} />
                               <Route path="/verify-email" element={<VerifyEmail />} />
 

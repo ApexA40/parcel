@@ -238,7 +238,7 @@ const InspectionFlow = ({ vehicleId, assetId, lastOdometer, onCancel, onDone }: 
                 <div className={`${card} text-sm text-red-700`}><div className="mb-1 font-semibold">Before you send</div><ul className="ml-4 list-disc">{problems.map((p) => <li key={p}>{p}</li>)}</ul></div>
             )}
 
-            <div className="fixed inset-x-0 bottom-[calc(64px+env(safe-area-inset-bottom))] z-30 border-t bg-white/95 px-4 py-3 backdrop-blur lg:bottom-0">
+            <div className="fixed inset-x-0 bottom-[calc(64px+var(--safe-area-inset-bottom,env(safe-area-inset-bottom)))] z-30 border-t bg-white/95 px-4 py-3 backdrop-blur lg:bottom-0">
                 <div className="mx-auto flex max-w-xl items-center gap-3">
                     <div className="flex-1 text-xs">
                         <div className="font-semibold">{done} of {ALL_ITEMS.length} checked</div>

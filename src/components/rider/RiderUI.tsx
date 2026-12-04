@@ -89,7 +89,7 @@ export const BottomSheet = ({
                 </div>
                 <div className="flex-1 overflow-y-auto overscroll-contain px-5 pb-4">{children}</div>
                 {footer && (
-                    <div className="border-t border-gray-100 px-5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">{footer}</div>
+                    <div className="border-t border-gray-100 px-5 pt-3 pb-[max(1rem,var(--safe-area-inset-bottom,env(safe-area-inset-bottom)))]">{footer}</div>
                 )}
             </div>
         </div>
