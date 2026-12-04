@@ -42,7 +42,7 @@ After changing web code, `npm run android:sync` (or `:test`) copies the new buil
 |---|---|
 | Backend | Same as the web app: production by default, `--mode staging` for the test backend (`.env.staging`). |
 | Google Maps key | `VITE_GOOGLE_MAPS_API_KEY` in `.env` locally, or the repository secret of the same name for GitHub builds. If the key is restricted by website, add **`https://localhost/*`** (the app's own address). |
-| App ID | `com.mandm.parcelflow.rider` (`capacitor.config.ts`). It can't be changed after the first Play Store release. |
+| App ID | `com.mandm.parcelflow.rider` (`capacitor.config.json`). It can't be changed after the first Play Store release. |
 | Name, icon, splash | `android/app/src/main/res` (generated from `public/parcelflow-icon-maskable-512.png`). |
 
 ---

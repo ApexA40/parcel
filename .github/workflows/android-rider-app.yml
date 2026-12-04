@@ -14,7 +14,7 @@ on:
     paths:
       - "android/**"
       - "src/**"
-      - "capacitor.config.ts"
+      - "capacitor.config.json"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/android-rider-app.yml"

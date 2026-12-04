@@ -1,5 +1,5 @@
 /**
- * The rider screens also ship as an Android app (Capacitor, see capacitor.config.ts).
+ * The rider screens also ship as an Android app (Capacitor, see capacitor.config.json).
  * These helpers let shared code behave a little differently inside the app.
  */
 import { Capacitor } from "@capacitor/core";
