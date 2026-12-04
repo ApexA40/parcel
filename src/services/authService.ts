@@ -172,7 +172,7 @@ class AuthService {
     /**
      * Login with phone number and password
      */
-    async loginWithPhone(phoneNumber: string, password: string): Promise<{ success: boolean; message: string; data?: any }> {
+    async loginWithPhone(phoneNumber: string, password: string): Promise<{ success: boolean; message: string; data?: any; status?: number; code?: string }> {
         try {
             const response = await this.apiClient.post<AuthResponse>('/login', {
                 phoneNumber: phoneNumber.trim(),
@@ -226,6 +226,8 @@ class AuthService {
             return {
                 success: false,
                 message: error.response?.data?.message || 'Login failed. Please check your credentials and try again.',
+                status: error.response?.status,
+                code: error.response?.data?.code ?? error.response?.data?.errorCode,
             };
         }
     }

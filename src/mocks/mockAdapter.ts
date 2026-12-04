@@ -123,8 +123,15 @@ const findParcel = (id: string) => PARCELS.find((p) => p.parcelId === id);
 const homeParcels = () => PARCELS.filter((p) => officeIdOf(p) === HOME_OFFICE.id);
 
 // ── Auth ────────────────────────────────────────────────────────
+on("post", /^\/api-company\/resend-verification$/, ({ body }) => {
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(body?.email ?? ""))) throw { status: 400, message: "Enter a valid email address." };
+    if (String(body.email).startsWith("unknown")) throw { status: 404, message: "No company is waiting for verification with that email." };
+    return { message: "Verification email resent." };
+});
 on("post", /^\/api-user\/login$/, ({ body }) => {
     const phone = String(body?.phoneNumber ?? "").replace(/\D/g, "").replace(/^233/, "0");
+    // A company that hasn't verified its email yet (same message as the real backend).
+    if (phone === "0200000009") throw { status: 403, message: "Your company is not yet activated. Please verify your company email before logging in." };
     const byEmail = Object.entries(DEMO_ACCOUNTS).find(([, a]) => a.email === body?.email);
     const [phoneNumber, acct] = DEMO_ACCOUNTS[phone] ? [phone, DEMO_ACCOUNTS[phone]] : byEmail ?? ["0200000002", DEMO_ACCOUNTS["0200000002"]];
     const user = USERS.find((u) => u.phoneNumber === phoneNumber);
