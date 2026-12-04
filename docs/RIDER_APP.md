@@ -60,6 +60,8 @@ Without these, the app works normally and simply doesn't register for notificati
 
 ## Backend requirements
 
+The same requirements are in **Part L of `docs/FLEET_BACKEND_SPEC.md`** (the backend developer's spec), which is the version to send.
+
 ### 1. CORS (required before the app can log in)
 
 The app's pages are served from **`https://localhost`**. Every API used by riders must allow this origin, with the `Authorization` and `Content-Type` headers and the methods GET, POST, PUT, DELETE, OPTIONS. (Add `capacitor://localhost` too if an iPhone version follows.)

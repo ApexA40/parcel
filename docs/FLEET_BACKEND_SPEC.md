@@ -1,6 +1,6 @@
-# Fleet & rider operations: backend requirements
+# Fleet, rider operations and rider app: backend requirements
 
-For the backend developer. These endpoints back the new **Fleet & Riders** screens (manager and admin) and the **My bike** tab in the rider app, built from SOP Volume 7 (Fleet & Rider Operations). The frontend is finished and runs on sample data (`npm run dev:mock`); it switches to the real backend as soon as these endpoints exist. Shapes below are exactly what the frontend sends and reads (`src/services/fleetService.ts`, `src/utils/fleetRules.ts`). The sample backend in `src/mocks/fleetMock.ts` shows every rule working and can be read as a reference implementation.
+For the backend developer. These endpoints back the new **Fleet & Riders** screens (manager and admin) and the **My bike** tab in the rider app, built from SOP Volume 7 (Fleet & Rider Operations). **Part L** covers the new **ParcelFlow Rider Android app** (CORS, phone GPS, push notifications); its CORS change is needed before the app can log in at all. The frontend is finished and runs on sample data (`npm run dev:mock`); it switches to the real backend as soon as these endpoints exist. Shapes below are exactly what the frontend sends and reads (`src/services/fleetService.ts`, `src/utils/fleetRules.ts`). The sample backend in `src/mocks/fleetMock.ts` shows every rule working and can be read as a reference implementation.
 
 **Conventions (same as the rest of the API):**
 - Times are epoch milliseconds. Money is GHS as a number. Distances are km.
@@ -415,6 +415,59 @@ Keep the app key server-side. Nothing in the frontend calls Jimi directly.
 
 ---
 
+## Part L: ParcelFlow Rider Android app (required)
+
+The rider screens now also ship as an Android app (`docs/RIDER_APP.md`). It calls the same `/api-rider/…` and fleet endpoints as the web rider app, plus the three items below. A test APK is built by GitHub on every push (Actions → **Android rider app** → Artifacts).
+
+### L1. CORS (urgent: without it the app can't log in)
+
+The app's pages are served from **`https://localhost`**, so every request from the app carries `Origin: https://localhost`.
+- Allow this origin on **all** APIs riders use (login and token refresh, `/api-rider/…`, `/api/offices/…`, the fleet endpoints), including the `OPTIONS` preflight.
+- Allowed headers: `Authorization`, `Content-Type`, `ngrok-skip-browser-warning`. Methods: GET, POST, PUT, DELETE, OPTIONS.
+- Add `capacitor://localhost` as well, for a later iPhone version.
+- Do this on the test backend first (the test APK points there), then production.
+
+### L2. Phone locations: `POST /api-rider/locations`
+
+```json
+{ "points": [
+  { "lat": 5.6037, "lng": -0.1870, "accuracy": 12, "speed": 23.4, "heading": 270, "at": 1764849600000 }
+] }
+```
+
+- Up to 200 points per call, oldest first. `accuracy` metres, `speed` km/h, `heading` degrees (both may be null), `at` epoch ms = the phone's fix time. The rider comes from the token.
+- Return 200 or 204. The app keeps points on the phone and resends after any failure, so **ignore duplicates** (same rider and `at`).
+- Return 400 only for a malformed batch (the app drops that batch). Until the endpoint exists the app gets 404 and keeps retrying every 5 minutes, so nothing is lost.
+- Points can arrive hours late after time without signal: store and order by `at`, not arrival time. Reject points with `at` more than 7 days old or in the future (more than 5 minutes ahead).
+- The app only sends points while the rider is **Online**, has **deliveries in hand**, and has agreed to the in-app explanation. Keep them 90 days, like tracker data.
+
+**Use them alongside the bike tracker:**
+- `GET /api-admin/riders/location` (and the manager's rider map): return the newest of tracker and phone position, with `source: "TRACKER" | "PHONE"`. Riders with no tracker, who get 422 today, get their phone position instead.
+- `GET /api-admin/riders/track` and the off-route / off-task checks: use phone points for any period where the tracker has none.
+- Fleet distance (Part H): prefer the tracker; fall back to phone points only for a check-out with no tracker data.
+
+### L3. Push notifications: devices and sending
+
+**Devices**
+- `POST /api-rider/devices` `{ "token": "<FCM token>", "platform": "android", "appVersion": "1.0.0" }` — store per rider (a rider can have more than one phone). If the token already belongs to another rider, move it to this one.
+- `DELETE /api-rider/devices/{token}` — called on logout.
+- Delete a token when Firebase reports it as unregistered or invalid.
+
+**Sending** — use the Firebase Admin SDK (HTTP v1) with a service account key from the client's Firebase project, kept on the server only. Each message has a title, a body and `data.route` (must start with `/rider/`; tapping the notification opens that screen):
+
+| Event | Title / body | `data.route` |
+|---|---|---|
+| Parcels assigned to the rider | "New deliveries" / "3 parcels from Osu station" | `/rider/dashboard` |
+| Parcel moved away from the rider (reassigned, cancelled, incident handover) | "Delivery changed" / "Parcel PF… was moved to another rider" | `/rider/dashboard` |
+| Payout made to the rider | "Payment sent" / "GHS 120.00" | `/rider/earnings` |
+| Fuel request approved or rejected | "Fuel request approved" | `/rider/fuel-request` |
+| Inspection rejected, or the rider's vehicle taken off the road (Parts D, E) | "Your bike can't go out" / the reason | `/rider/vehicle` |
+| Document expiry reminder for the rider's licence (Part C nightly job) | "Your driving licence expires in 7 days" | `/rider/vehicle` |
+
+Push replaces the SMS for riders who have a registered phone; keep SMS for riders without one.
+
+---
+
 ## Checklist
 
 - [ ] Part A: three scopes and the admin-only actions
@@ -428,6 +481,9 @@ Keep the app key server-side. Nothing in the frontend calls Jimi directly.
 - [ ] Part H: dashboard and rider performance figures, observations
 - [ ] Part I: rider endpoints
 - [ ] Part K: audit, no deletes, refs, Accra time
+- [ ] Part L1: **CORS for `https://localhost`** (test backend first)
+- [ ] Part L2: `POST /api-rider/locations`, and phone positions in rider location, track and off-route checks
+- [ ] Part L3: device registration and push notifications (once the client's Firebase project exists)
 - [ ] Part J later, once TracksolidPro access is confirmed
 
 **Testing against the frontend:** run `npm run dev:mock` to see the expected behaviour, then point the app at the test backend. Demo logins in sample mode: manager 0200000002, admin 0200000001, rider 0200000005 (any password).
