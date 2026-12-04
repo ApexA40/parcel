@@ -1,4 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from "react";
+import fleetService from "../../services/fleetService";
+import { evaluateReadiness, type InspectionPolicy, type Readiness } from "../../utils/fleetRules";
 import {
     CheckIcon,
     MapPinIcon,
@@ -181,6 +183,9 @@ export const ParcelSelection = (): JSX.Element => {
     const [riders, setRiders] = useState<RiderResponse[]>([]);
     const [loadingRiders, setLoadingRiders] = useState(false);
     const [selectedRider, setSelectedRider] = useState<string | null>(null);
+    // Fleet rules (SOP Vol. 7): a rider needs a verified inspection and a checked-out vehicle. Empty
+    // while the fleet endpoints aren't on the server, so nothing is blocked there.
+    const [fleetGate, setFleetGate] = useState<{ policy: InspectionPolicy; byRider: Map<string, Readiness> } | null>(null);
     const [isAssigning, setIsAssigning] = useState(false);
     // Two steps in the rider pop-up: choose the rider, then confirm the planned route.
     const [riderStep, setRiderStep] = useState<"rider" | "plan">("rider");
@@ -308,7 +313,11 @@ export const ParcelSelection = (): JSX.Element => {
     const fetchRiders = async () => {
         setLoadingRiders(true);
         try {
-            const response = await frontdeskService.getRiders();
+            const [response, readiness, fleetSettings] = await Promise.all([frontdeskService.getRiders(), fleetService.readiness(), fleetService.getSettings()]);
+            if (readiness.success && fleetSettings.success) {
+                const now = Date.now();
+                setFleetGate({ policy: fleetSettings.data.inspectionPolicy, byRider: new Map(readiness.data.map((r) => [r.riderId, evaluateReadiness(r, now, fleetSettings.data)])) });
+            } else setFleetGate(null);
 
             if (response.success && response.data) {
                 setRiders(response.data as RiderResponse[]);
@@ -327,6 +336,11 @@ export const ParcelSelection = (): JSX.Element => {
         if (!selectedRider || selectedParcels.size === 0 || !currentUser) {
             showToast("Please select a rider", "warning");
             return;
+        }
+        const gate = fleetGate?.byRider.get(selectedRider);
+        if (gate && !gate.ready) {
+            if (fleetGate!.policy === "BLOCK") { showToast(`${selectedRiderData?.name ?? "This rider"} can't take parcels yet: ${gate.blockers.join("; ")}.`, "error"); return; }
+            if (!window.confirm(`${selectedRiderData?.name ?? "This rider"} isn't cleared to ride: ${gate.blockers.join("; ")}.\n\nAssign anyway?`)) return;
         }
         // One request at a time, even on a fast double click.
         if (submitLock.current) return;
@@ -656,11 +670,14 @@ export const ParcelSelection = (): JSX.Element => {
                                                 const isSelected = selectedRider === rider.userId;
                                                 const riderName = rider.name || rider.email || "Unknown";
                                                 const assignedRiderIds = getAssignedRiderIds();
-                                                const isDisabled = assignedRiderIds.has(rider.userId);
+                                                const gate = fleetGate?.byRider.get(rider.userId);
+                                                const fleetBlocked = !!gate && !gate.ready && fleetGate!.policy === "BLOCK";
+                                                const isDisabled = assignedRiderIds.has(rider.userId) || fleetBlocked;
 
                                                 return (
                                                     <div
                                                         key={rider.userId}
+                                                        title={gate && !gate.ready ? gate.blockers.join(" · ") : undefined}
                                                         onClick={() => !isDisabled && setSelectedRider(rider.userId)}
                                                         className={`flex flex-col gap-4 p-4 rounded-lg border transition-colors ${
                                                             isDisabled
@@ -691,11 +708,17 @@ export const ParcelSelection = (): JSX.Element => {
                                                                             {formatPhoneNumber(rider.phoneNumber)}
                                                                         </span>
                                                                     )}
-                                                                    {isDisabled && (
+                                                                    {assignedRiderIds.has(rider.userId) && (
                                                                         <span className="[font-family:'Lato',Helvetica] font-normal text-red-600 text-xs mt-1">
                                                                             Already assigned
                                                                         </span>
                                                                     )}
+                                                                    {gate && !gate.ready && (
+                                                                        <span className={`text-xs mt-1 ${fleetBlocked ? "text-red-600" : "text-amber-700"}`}>
+                                                                            {fleetBlocked ? "Not cleared to ride" : "Warning"}: {gate.blockers[0]}{gate.blockers.length > 1 ? ` (+${gate.blockers.length - 1} more)` : ""}
+                                                                        </span>
+                                                                    )}
+                                                                    {gate?.ready && gate.warnings.length > 0 && <span className="text-xs mt-1 text-amber-700">{gate.warnings[0]}</span>}
                                                                 </div>
                                                             </div>
 

@@ -29,3 +29,7 @@ dist-ssr
 .env.*.local
 .vercel
 .env*.local
+
+# Android builds
+*.apk
+*.aab

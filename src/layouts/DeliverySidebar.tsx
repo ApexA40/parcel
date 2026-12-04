@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { X, ClipboardListIcon, TruckIcon, DollarSignIcon, PhoneIcon, HomeIcon, CheckCircleIcon, BarChart2, LogOut, SearchIcon, Package, MapPin, Map as MapIcon, Edit, Building2, Wallet, MessageSquareText } from "lucide-react";
+import { X, ClipboardListIcon, TruckIcon, DollarSignIcon, PhoneIcon, HomeIcon, CheckCircleIcon, BarChart2, LogOut, SearchIcon, Package, MapPin, Map as MapIcon, Edit, Building2, Wallet, MessageSquareText, Bike } from "lucide-react";
 import { CompanyName } from "../components/BrandMark";
 import { useStation } from "../contexts/StationContext";
 import { useBranding } from "../contexts/BrandingContext";
@@ -17,6 +17,7 @@ const navItems = [
     { label: "Package Assignments", path: "/delivery/assignments", icon: ClipboardListIcon, roles: ["MANAGER"] },
     { label: "Active Deliveries", path: "/delivery/active", icon: TruckIcon, roles: ["MANAGER"] },
     { label: "Rider Map", path: "/delivery/rider-map", icon: MapIcon, roles: ["MANAGER"] },
+    { label: "Fleet & Riders", path: "/delivery/fleet", icon: Bike, roles: ["MANAGER"] },
     { label: "Pre-Delivery", path: "/delivery/call-center", icon: PhoneIcon, roles: ["MANAGER", "CALLER"] },
     { label: "Home Delivery", path: "/delivery/call-center/home-delivery", icon: HomeIcon, roles: ["CALLER"] },
     { label: "Post-Delivery", path: "/delivery/call-center/follow-up", icon: CheckCircleIcon, roles: ["CALLER"] },

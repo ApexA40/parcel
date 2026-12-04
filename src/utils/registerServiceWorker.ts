@@ -1,10 +1,13 @@
 /**
  * Service worker for the whole app (offline shell + "install app"). It updates itself: when a new
  * version is deployed it takes over and the page reloads once, so staff always get new screens.
- * Not used in sample-data mode or local development.
+ * Not used in sample-data mode, local development or the Android app.
  */
+import { isNativeApp } from "../native/platform";
+
 export const registerServiceWorker = () => {
-    if (import.meta.env.DEV || import.meta.env.MODE === "mock" || !("serviceWorker" in navigator)) return;
+    // The Android app ships its files inside the app, so no service worker there.
+    if (isNativeApp() || import.meta.env.DEV || import.meta.env.MODE === "mock" || !("serviceWorker" in navigator)) return;
     import("virtual:pwa-register")
         .then(({ registerSW }) => {
             registerSW({

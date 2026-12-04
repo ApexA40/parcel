@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { X, LayoutDashboard, TrendingUp, Building2, Users, Package, DollarSignIcon, ScrollTextIcon, Fuel, BarChart2, Settings, Globe, LogOut, CreditCard, Scale, HandCoins, Activity, Map as MapIcon, Wallet, Calculator, Handshake, MessageSquareText } from "lucide-react";
+import { X, LayoutDashboard, TrendingUp, Building2, Users, Package, DollarSignIcon, ScrollTextIcon, Fuel, BarChart2, Settings, Globe, LogOut, CreditCard, Scale, HandCoins, Activity, Map as MapIcon, Wallet, Calculator, Handshake, MessageSquareText, Bike } from "lucide-react";
 import { CompanyName } from "../components/BrandMark";
 import { API_V2 } from "../config/api";
 import { useStation } from "../contexts/StationContext";
@@ -38,6 +38,7 @@ const navGroups: {
         heading: "Delivery Operations",
         items: [
             { label: "Rider Map",              path: "/admin/rider-map",         icon: MapIcon,         roles: BOTH },
+            { label: "Fleet & Riders", path: "/admin/fleet", icon: Bike as unknown as React.ComponentType<{ size?: number; className?: string }>, roles: BOTH },
             { label: "Delivery Income",        path: "/admin/delivery-income",   icon: HandCoins,       roles: BOTH },
             { label: "Reconciliation",         path: "/admin/reconciliation",    icon: DollarSignIcon,  roles: BOTH },
             { label: "Delivery Analytics",     path: "/admin/delivery-analytics",icon: Activity,        roles: BOTH },

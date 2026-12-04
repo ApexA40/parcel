@@ -19,6 +19,7 @@ import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { useStation, normalizeRole } from "../../contexts/StationContext";
 import authService from "../../services/authService";
+import { isCompanyNotActivated } from "../../utils/companyActivation";
 
 export const Login = (): JSX.Element => {
   const [showPassword, setShowPassword] = useState(false);
@@ -130,6 +131,12 @@ export const Login = (): JSX.Element => {
       const response = await authService.loginWithPhone(phoneForBackend, password);
 
       if (!response.success) {
+        if (isCompanyNotActivated(response)) {
+          // Not a wrong password: the company's email was never verified. Send them to the page that explains it and resends the link.
+          navigate("/verify-email?pending=1", { state: { reason: response.message } });
+          setLoading(false);
+          return;
+        }
         setError(response.message);
         setLoading(false);
         return;

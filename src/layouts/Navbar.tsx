@@ -66,6 +66,8 @@ const routeTitles: Record<string, { title: string; description: string }> = {
     "/admin/rider-detail": { title: "Rider Performance", description: "Detailed monthly performance report for a rider" },
     "/admin/financial": { title: "Financial Dashboard", description: "Financial overview across all stations" },
     "/admin/financial-reports": { title: "Financial Reports", description: "Comprehensive financial analytics and insights" },
+    "/admin/fleet": { title: "Fleet & Riders", description: "Vehicles, inspections, repairs, incidents and rider safety" },
+    "/delivery/fleet": { title: "Fleet & Riders", description: "Vehicles, inspections, repairs, incidents and rider safety" },
     "/admin/sms": { title: "Send SMS", description: "Text a message to a list of phone numbers" },
     "/parcel/sms": { title: "Send SMS", description: "Text a message to a list of phone numbers" },
     "/delivery/sms": { title: "Send SMS", description: "Text a message to a list of phone numbers" },

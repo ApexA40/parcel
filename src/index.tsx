@@ -6,6 +6,7 @@ import axios from "axios";
 import { App } from "./App";
 import { initPwaInstallPromptCapture } from "./utils/pwaInstallPrompt";
 import { registerServiceWorker } from "./utils/registerServiceWorker";
+import { installExternalLinkHandler } from "./native/navigation";
 
 // A handful of screens call the bare `axios` import directly instead of going
 // through a service's own axios.create() instance (which already sets this
@@ -15,6 +16,7 @@ axios.defaults.headers.common["ngrok-skip-browser-warning"] = "true";
 
 initPwaInstallPromptCapture();
 registerServiceWorker();
+installExternalLinkHandler();
 
 createRoot(document.getElementById("app") as HTMLElement).render(
   <StrictMode>

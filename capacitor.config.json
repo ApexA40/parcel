@@ -1,0 +1,10 @@
+{
+  "appId": "com.mandm.parcelflow.rider",
+  "appName": "ParcelFlow Rider",
+  "webDir": "dist",
+  "server": { "androidScheme": "https" },
+  "android": { "allowMixedContent": false },
+  "plugins": {
+    "PushNotifications": { "presentationOptions": ["badge", "sound", "alert"] }
+  }
+}

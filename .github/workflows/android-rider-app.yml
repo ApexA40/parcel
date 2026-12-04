@@ -1,0 +1,65 @@
+# Builds the ParcelFlow Rider Android app (debug APK) and attaches it to the run.
+# Download it from the run's "Artifacts" section and install it on a phone.
+name: Android rider app
+
+on:
+  workflow_dispatch:
+    inputs:
+      backend:
+        description: "Backend the app talks to"
+        type: choice
+        options: [production, test]
+        default: test
+  push:
+    paths:
+      - "android/**"
+      - "src/**"
+      - "capacitor.config.json"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/android-rider-app.yml"
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - run: npm ci
+
+      - name: Build the web screens
+        env:
+          # Optional repository secrets; the app builds without them (no maps, no push).
+          VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
+          VITE_PUSH_ENABLED: ${{ secrets.GOOGLE_SERVICES_JSON != '' && '1' || '' }}
+        run: |
+          if [ "${{ github.event.inputs.backend || 'test' }}" = "production" ]; then npx vite build; else npx vite build --mode staging; fi
+          npx cap sync android
+
+      - name: Firebase config (push notifications)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        if: env.GOOGLE_SERVICES_JSON != ''
+        run: echo "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+
+      - name: Build the APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parcelflow-rider-${{ github.event.inputs.backend || 'test' }}-${{ github.sha }}
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
