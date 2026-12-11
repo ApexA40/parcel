@@ -80,7 +80,7 @@ export const Btn = ({ children, onClick, kind = "primary", disabled, type = "but
     }[kind];
     return (
         <button type={type} onClick={onClick} disabled={disabled}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${small ? "h-8 px-3 text-xs" : "h-10 px-4 text-sm"} ${k} ${className}`}>
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ea690c] disabled:cursor-not-allowed disabled:opacity-50 ${small ? "h-8 px-3 text-xs" : "h-10 px-4 text-sm"} ${k} ${className}`}>
             {children}
         </button>
     );

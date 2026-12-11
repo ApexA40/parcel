@@ -851,7 +851,8 @@ export const mockAdapter: AxiosAdapter = async (config) => {
             err.config = config;
             throw err;
         }
-        return respond(200, JSON.parse(JSON.stringify(data)));
+        // Audio (recordings, voicemail) passes through as it is.
+        return respond(200, typeof Blob !== "undefined" && data instanceof Blob ? data : JSON.parse(JSON.stringify(data)));
     }
 
     // Path exists but not for this method: answer like Spring would, so mismatches show up.

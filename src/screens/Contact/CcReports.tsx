@@ -2,22 +2,21 @@
 import { useState } from "react";
 import { Download } from "lucide-react";
 import contactService from "../../services/contactService";
-import { DAY_MS, TICKET_CATEGORY_LABEL, dispositionDef } from "../../utils/ccRules";
-import { Btn, Card, Empty, ErrorNote, Input, Loading, Stat, Table, fromDateInput, toDateInput, useLoad } from "../Fleet/fleetUi";
+import { DAY_MS, TICKET_CATEGORY_LABEL, accraDate, accraDayStart as startOf, dispositionDef, fromAccraDate } from "../../utils/ccRules";
+import { Btn, Card, Empty, ErrorNote, Input, Loading, Stat, Table, useLoad } from "../Fleet/fleetUi";
 import { downloadCsv, pct } from "../People/peopleUi";
 import { useCc } from "./CcHub";
 import { Bar, secs } from "./ccUi";
-
-const startOf = (t: number) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
+import { CcReportCalls } from "./CcReportCalls";
 
 export const CcReports = () => {
-    const { officeId, isAgent } = useCc();
+    const { officeId, isAgent, isSupervisor, phone } = useCc();
     const [from, setFrom] = useState(startOf(Date.now() - 6 * DAY_MS));
     const [to, setTo] = useState(startOf(Date.now()) + DAY_MS - 1);
     const r = useLoad(() => contactService.reports({ from, to, officeId }), [from, to, officeId]);
     const preset = (days: number) => { setFrom(startOf(Date.now() - (days - 1) * DAY_MS)); setTo(startOf(Date.now()) + DAY_MS - 1); };
     const d = r.data;
-    const exportCsv = () => d && downloadCsv(`contact-centre-${toDateInput(from)}-${toDateInput(to)}.csv`, [
+    const exportCsv = () => d && downloadCsv(`contact-centre-${accraDate(from)}-${accraDate(to)}.csv`, [
         ["Agent", "Calls", "Reached", "Reach rate", "Avg call (s)", "First-contact resolution", "Failed deliveries recovered", "Satisfaction", "QA average", "QA reviews"],
         ...d.agents.map((a) => [a.name, a.calls, a.reached, pct(a.reachRate), a.avgHandleSec, pct(a.firstContactResolution), `${a.failedRecovered}/${a.failedTotal}`, a.csatAvg?.toFixed(1) ?? "", a.qaAvg?.toFixed(0) ?? "", a.qaCount]),
     ]);
@@ -28,8 +27,8 @@ export const CcReports = () => {
         <div className="space-y-4">
             <div className="flex flex-wrap items-end gap-2">
                 {[[1, "Today"], [7, "7 days"], [30, "30 days"]].map(([n, l]) => <Btn key={n} small kind="outline" onClick={() => preset(n as number)}>{l}</Btn>)}
-                <Input type="date" aria-label="From" value={toDateInput(from)} onChange={(e) => { const v = fromDateInput(e.target.value); if (v) setFrom(v); }} className="!mt-0 w-auto" />
-                <Input type="date" aria-label="To" value={toDateInput(to)} onChange={(e) => { const v = fromDateInput(e.target.value); if (v) setTo(v + DAY_MS - 1); }} className="!mt-0 w-auto" />
+                <Input type="date" aria-label="From" value={accraDate(from)} onChange={(e) => { const v = fromAccraDate(e.target.value); if (v) setFrom(v); }} className="!mt-0 w-auto" />
+                <Input type="date" aria-label="To" value={accraDate(to)} onChange={(e) => { const v = fromAccraDate(e.target.value); if (v) setTo(v + DAY_MS - 1); }} className="!mt-0 w-auto" />
                 {!isAgent && <Btn small kind="outline" className="ml-auto" onClick={exportCsv} disabled={!d}><Download className="h-4 w-4" />CSV</Btn>}
             </div>
             {r.loading && !d ? <Loading /> : r.error ? <ErrorNote message={r.error} onRetry={r.reload} /> : d && (
@@ -44,6 +43,7 @@ export const CcReports = () => {
                         <Stat label="Responded in time" value={d.sla.firstResponseTotal ? pct(d.sla.firstResponseMet / d.sla.firstResponseTotal) : "—"} />
                         <Stat label="Satisfaction" value={d.total.csatAvg != null ? `${d.total.csatAvg.toFixed(1)}/5` : "—"} hint={`${d.total.csatCount} replies · QA ${d.total.qaAvg != null ? Math.round(d.total.qaAvg) : "—"}`} />
                     </div>
+                    {isSupervisor && phone.enabled && <CcReportCalls from={from} to={to} officeId={officeId} />}
                     <Card title={isAgent ? "My numbers" : "Agents"}>
                         {!d.agents.length ? <Empty>No agents in this period.</Empty> : (
                             <Table head={["Agent", "Calls", "Reach", "Avg call", "First contact", "Recovered", "Satisfaction", "QA"]}>
@@ -67,7 +67,7 @@ export const CcReports = () => {
                             <ul className="space-y-1.5 px-4 py-3">
                                 {d.days.map((x) => (
                                     <li key={x.date} className="grid grid-cols-[5.5rem_1fr_5rem] items-center gap-2 text-xs">
-                                        <span className="text-[#6b7280]">{new Date(`${x.date}T00:00:00`).toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "short" })}</span>
+                                        <span className="text-[#6b7280]">{new Date(`${x.date}T00:00:00Z`).toLocaleDateString("en-GB", { timeZone: "Africa/Accra", weekday: "short", day: "2-digit", month: "short" })}</span>
                                         <Bar value={x.calls} max={maxDay} />
                                         <span className="text-right">{x.calls} · {x.reached} reached</span>
                                     </li>

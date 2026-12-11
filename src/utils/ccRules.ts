@@ -5,6 +5,8 @@
  * (docs/CONTACT_CENTRE_BACKEND_SPEC.md), so the rules are the same everywhere.
  */
 
+import type { TelephonySettings } from "./ccCalls";
+
 export const MIN_MS = 60_000;
 export const HOUR_MS = 60 * MIN_MS;
 export const DAY_MS = 24 * HOUR_MS;
@@ -63,6 +65,9 @@ export interface CcTask {
     ticketPriority?: TicketPriority | null;
     doneAt?: number | null;
     doneByName?: string | null;
+    /** Missed or after-hours incoming call behind a CALLBACK, with its voicemail if one was left. */
+    callId?: string | null;
+    hasVoicemail?: boolean | null;
 }
 
 export interface Priority { score: number; reasons: string[] }
@@ -117,6 +122,11 @@ export const withinCallingHours = (now: number, hours: { start: string; end: str
     const min = d.getUTCHours() * 60 + d.getUTCMinutes();
     return min >= hm(hours.start) && min < hm(hours.end);
 };
+/** Midnight in Accra (UTC) at the start of the day `t` falls on. */
+export const accraDayStart = (t: number) => { const d = new Date(t); d.setUTCHours(0, 0, 0, 0); return d.getTime(); };
+/** yyyy-mm-dd in Accra, for date inputs, and back to a timestamp. */
+export const accraDate = (t: number) => new Date(t).toISOString().slice(0, 10);
+export const fromAccraDate = (s: string) => (s ? Date.parse(`${s}T00:00:00Z`) : null);
 /** The next moment inside calling hours, at or after `t`. */
 export const nextCallingTime = (t: number, hours: { start: string; end: string }) => {
     if (withinCallingHours(t, hours)) return t;
@@ -427,7 +437,7 @@ export const searchArticles = (list: Article[], q: string) => {
 };
 
 // ── Settings ──────────────────────────────────────────────────────
-export interface CcSettings {
+export interface CcSettings extends Partial<TelephonySettings> {
     callingHours: { start: string; end: string };
     /** Minutes to wait after each unreached attempt; the length is the number of retries. */
     retryMinutes: number[];
@@ -473,6 +483,17 @@ export const settingsProblems = (s: CcSettings): Record<string, string> => {
         else if (t.firstResponseMinutes / 60 > t.resolveHours) e.sla = `${TICKET_PRIORITY_LABEL[p]}: first response must be sooner than resolution`;
     }
     if (!(s.followUpSharePct >= 0 && s.followUpSharePct <= 100)) e.followUpSharePct = "Between 0 and 100";
+    // Calls through the phone provider (telephony spec 8.2); missing values mean the defaults.
+    const between = (k: keyof CcSettings, lo: number, hi: number, unit: string) => {
+        const v = s[k];
+        if (v != null && !(typeof v === "number" && v >= lo && v <= hi)) e[k] = `Between ${lo} and ${hi} ${unit}`;
+    };
+    between("ringTimeoutSeconds", 10, 60, "seconds");
+    between("offerSeconds", 10, 60, "seconds");
+    between("maxWaitSeconds", 30, 900, "seconds");
+    between("wrapUpSeconds", 30, 600, "seconds");
+    between("recordingRetentionDays", 7, 365, "days");
+    if (s.dailySpendCap != null && !(s.dailySpendCap >= 0)) e.dailySpendCap = "Enter an amount, or leave it empty for no cap";
     return e;
 };
 
@@ -496,6 +517,15 @@ export interface Interaction {
     notes?: string | null;
     messageBody?: string | null;
     reached?: boolean | null;
+    // Calls through the phone provider (telephony spec 6.5):
+    callId?: string | null;
+    /** The provider's word on whether the customer picked up. */
+    answered?: boolean | null;
+    talkSeconds?: number | null;
+    recordingAvailable?: boolean | null;
+    recordingConsent?: boolean | null;
+    /** Answered for 20 s or more, but saved with an unreached outcome. Reviewed first in QA. */
+    outcomeMismatch?: boolean | null;
 }
 
 export interface CcKpis {

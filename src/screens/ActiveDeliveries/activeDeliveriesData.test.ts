@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { duplicateCount, groupActive, sinceAssigned, toActiveParcel } from "./activeDeliveries";
+import { duplicateCount, groupActive, sinceAssigned, toActiveParcel } from "./activeDeliveriesData";
 
 const parcel = (id: string, extra: Record<string, unknown> = {}) => ({ parcelId: id, receiverName: `R ${id}`, delivered: false, returned: false, deliveryCost: 20, inboundCost: 10, ...extra });
 

@@ -11,6 +11,19 @@ import { QA_FORM, QA_PASS, QA_STATUS_LABEL, dispositionDef, qaProblems, qaTotal,
 import { Btn, Card, Check, Empty, ErrorNote, Field, Input, Loading, Modal, Pill, Select, Table, TextArea, dayTime, useLoad, useSubmit } from "../Fleet/fleetUi";
 import { useCc } from "./CcHub";
 import { KindPill, secs } from "./ccUi";
+import { AudioPlayer } from "./ccPhone";
+
+/** Calls the phone system says were answered, but were saved as not reached, are reviewed first. */
+const MISMATCH_NOTE = "The phone system says the customer answered, but the call was saved as not reached. Check which is right.";
+
+/** The recording of the call under review, or why there isn't one (ticket C6). */
+const CallAudio = ({ call }: { call: Interaction }) => (
+    <div className="space-y-2 rounded-lg bg-gray-50 p-3">
+        {call.outcomeMismatch && <p className="text-sm text-amber-800">{MISMATCH_NOTE}{call.talkSeconds ? ` It lasted ${secs(call.talkSeconds)}.` : ""}</p>}
+        {call.callId && call.recordingAvailable ? <AudioPlayer callId={call.callId} />
+            : <p className="text-sm text-[#6b7280]">{call.recordingConsent === false ? "Customer asked not to record." : "Not recorded."}</p>}
+    </div>
+);
 
 const STATUS_TONE: Record<QaStatus, "amber" | "green" | "red" | "blue" | "gray"> = { SUBMITTED: "amber", ACKNOWLEDGED: "green", DISPUTED: "red", UPHELD: "gray", REVISED: "blue" };
 type Scores = { key: string; score: number; note?: string }[];
@@ -31,15 +44,15 @@ export const CcQuality = () => {
             <p className="flex items-start gap-2 rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-900">
                 <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
                 Pass mark {QA_PASS}/100. A critical failure (e.g. discussing a parcel without checking who's on the line, or giving wrong charges) scores 0.
-                Until calls are recorded, review by sitting with the agent or calling the customer back.
+                {settings.recordingEnabled ? "Listen to the recording where there is one." : "Calls aren't recorded: review by sitting with the agent or calling the customer back."}
             </p>
             {isSupervisor && (
                 <Card title={<>To review this week <span className="font-normal text-[#6b7280]">· target {settings.qaPerAgentWeekly} per agent</span></>}>
                     {sample.loading && !sample.data ? <Loading /> : sample.error ? <ErrorNote message={sample.error} onRetry={sample.reload} /> : !(sample.data ?? []).length ? <Empty>Everyone has had their reviews this week.</Empty> : (
                         <Table head={["Agent", "Call", "Outcome", "Length", ""]}>
-                            {(sample.data ?? []).map((i) => (
+                            {[...(sample.data ?? [])].sort((a, b) => Number(!!b.outcomeMismatch) - Number(!!a.outcomeMismatch)).map((i) => (
                                 <tr key={i.id}>
-                                    <td className="px-3 py-2 font-medium">{i.agentName}</td>
+                                    <td className="px-3 py-2 font-medium">{i.agentName}{i.outcomeMismatch && <div className="mt-0.5"><Pill tone="amber" title={MISMATCH_NOTE}>Outcome doesn't match the call</Pill></div>}</td>
                                     <td className="px-3 py-2"><div className="flex items-center gap-1.5">{i.taskKind && <KindPill kind={i.taskKind} />}<span>{i.customerName}</span></div><div className="text-xs text-[#6b7280]">{dayTime(i.startedAt)} · {i.phone}</div></td>
                                     <td className="px-3 py-2 text-xs">{i.disposition ? dispositionDef(i.disposition).label : "—"}</td>
                                     <td className="px-3 py-2 text-xs">{i.endedAt ? secs(Math.round((i.endedAt - i.startedAt) / 1000)) : "—"}</td>
@@ -108,6 +121,7 @@ const ScoreModal = ({ call, onClose, onDone }: { call: Interaction; onClose: () 
             footer={<><span className={`mr-auto text-lg font-semibold ${total >= QA_PASS ? "text-emerald-700" : "text-red-600"}`}>{total}/100</span><Btn kind="outline" onClick={onClose}>Cancel</Btn>
                 <Btn disabled={busy || problems.length > 0} onClick={async () => { if (await run(() => contactService.submitQa({ interactionId: call.id, scores, criticalFail: critical, comments: comments.trim() }), showToast, "Review sent to the agent")) onDone(); }}>Send review</Btn></>}>
             <div className="space-y-3">
+                <CallAudio call={call} />
                 <ScoreForm scores={scores} setScores={setScores} critical={critical} setCritical={setCritical} />
                 <Field label="Coaching comments" hint="What to keep doing and what to change."><TextArea value={comments} onChange={(e) => setComments(e.target.value)} /></Field>
                 {problems.length > 0 && <ul className="list-disc pl-5 text-xs text-amber-800">{problems.slice(0, 4).map((p) => <li key={p}>{p}</li>)}</ul>}

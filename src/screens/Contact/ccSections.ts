@@ -1,4 +1,4 @@
-import { BookOpen, ClipboardCheck, Gauge, Headphones, MessageSquareText, Settings2, ShieldCheck, TicketCheck, type LucideIcon } from "lucide-react";
+import { BookOpen, ClipboardCheck, Gauge, Headphones, PhoneCall, MessageSquareText, Settings2, ShieldCheck, TicketCheck, type LucideIcon } from "lucide-react";
 
 export type CcAudience = "all" | "supervisor";
 /** The pages of the contact centre (/cc/<key>), in sidebar order. */
@@ -7,6 +7,7 @@ export const CC_SECTIONS: { key: string; label: string; title: string; descripti
     { key: "tickets", label: "Complaints", title: "Complaints", description: "Tickets with deadlines, escalation and resolution", icon: TicketCheck, group: "main", audience: "all" },
     { key: "board", label: "Live board", title: "Live board", description: "Queues, deadlines and agents right now", icon: Gauge, group: "Supervision", audience: "all" },
     { key: "quality", label: "Quality", title: "Call quality", description: "Call reviews on the call-centre scorecard", icon: ShieldCheck, group: "Supervision", audience: "all" },
+    { key: "calls", label: "Call log", title: "Call log", description: "Every call through the phone provider, with recordings", icon: PhoneCall, group: "Supervision", audience: "supervisor" },
     { key: "reports", label: "Reports", title: "Contact centre reports", description: "Reach, resolution, deadlines and satisfaction", icon: ClipboardCheck, group: "Supervision", audience: "all" },
     { key: "knowledge", label: "Scripts & answers", title: "Scripts & answers", description: "What to say, and answers to common questions", icon: BookOpen, group: "Help", audience: "all" },
     { key: "templates", label: "Message templates", title: "Message templates", description: "SMS and WhatsApp messages with parcel details filled in", icon: MessageSquareText, group: "Help", audience: "all" },

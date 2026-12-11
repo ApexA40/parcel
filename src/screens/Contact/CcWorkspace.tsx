@@ -1,28 +1,31 @@
 /**
  * The agent's workspace: status, next call, inbound call, customer search and the work queue.
  */
-import { useEffect, useState } from "react";
-import { Hourglass, PhoneCall, PhoneIncoming, Search, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Hourglass, Keyboard, PhoneCall, PhoneIncoming, Search, Trash2 } from "lucide-react";
 import { useToast } from "../../components/ui/toast";
 import contactService, { type AttemptResult, type QueueItem } from "../../services/contactService";
-import { AGENT_STATUS_LABEL, TASK_KIND_LABEL, fmtDuration, normPhone, type AgentStatus, type TaskKind } from "../../utils/ccRules";
-import { Btn, Card, Empty, ErrorNote, Field, Input, Loading, Modal, Pill, Select, TextArea, dayTime, money, useLoad, useSubmit } from "../Fleet/fleetUi";
+import { TASK_KIND_LABEL, normPhone, type TaskKind } from "../../utils/ccRules";
+import { Btn, Card, Empty, ErrorNote, Field, Input, Loading, Modal, Pill, TextArea, dayTime, money, useLoad, useSubmit } from "../Fleet/fleetUi";
 import { useCc } from "./CcHub";
-import { CallPanel, OutcomeDone, type CallContext } from "./CcCall";
+import { CallPanel, OutcomeDone, callKey, type CallContext } from "./CcCall";
+import { isLive } from "../../utils/ccCalls";
 import { KIND_TONE, KindPill } from "./ccUi";
+import { clearDrafts, readDraft } from "./ccDraft";
+import { CC_SHORTCUTS, useShortcuts } from "./ccKeys";
 
-const STATUS_DOT: Record<AgentStatus, string> = { AVAILABLE: "bg-emerald-500", ON_CALL: "bg-sky-500", WRAP_UP: "bg-amber-500", BREAK: "bg-orange-400", OFFLINE: "bg-gray-400" };
 
 export const CcWorkspace = () => {
-    const { officeId, me, reloadAgents, isSupervisor } = useCc();
+    const { officeId, me, reloadAgents, isSupervisor, call: active, setCall: setActive, drafts, phone } = useCc();
     const { showToast } = useToast();
     const { busy, run } = useSubmit();
     const [kind, setKind] = useState<TaskKind | "">("");
     const queue = useLoad(() => contactService.queue({ officeId, kind: kind || undefined }), [officeId, kind]);
-    const [active, setActive] = useState<CallContext | null>(null);
     const [done, setDone] = useState<AttemptResult | null>(null);
     const [inbound, setInbound] = useState(false);
     const [cancel, setCancel] = useState<QueueItem | null>(null);
+    const [help, setHelp] = useState(false);
+    const searchRef = useRef<HTMLInputElement>(null);
 
     // Refresh the queue every 30 s while idle.
     useEffect(() => {
@@ -46,14 +49,34 @@ export const CcWorkspace = () => {
         if (r) { open({ ...i, ...r }); reloadAgents(); }
     };
     const close = async () => {
+        const pc = phone.call;
+        if (pc && active && (pc.id === active.callId || (pc.taskId && pc.taskId === (active.task?.id ?? active.taskId)))) {
+            showToast(isLive(pc) ? "Hang up first, then save the outcome." : "Save the outcome of this call first.", "warning");
+            return;
+        }
+        if (active && !done) {
+            const key = `${drafts}${callKey(active)}:`;
+            const form = readDraft<string>(`${key}notes`) || readDraft(`${key}code`);
+            const dialled = active.kind !== "INBOUND" && readDraft(`${key}startedAt`);
+            if ((form || dialled) && !window.confirm("Close without saving the outcome? What you typed will be lost.")) return;
+            clearDrafts(key);
+        }
         if (active?.task && !done) await contactService.release(active.task.id);
         setActive(null);
         setDone(null);
         queue.reload();
         reloadAgents();
     };
-    const finished = (r: AttemptResult) => { setDone(r); setActive(null); queue.reload(); reloadAgents(); window.scrollTo({ top: 0, behavior: "smooth" }); };
-    const setStatus = async (s: AgentStatus) => { if (await run(() => contactService.setMyStatus(s), showToast, `You're ${AGENT_STATUS_LABEL[s].toLowerCase()}`)) reloadAgents(); };
+    const finished = (r: AttemptResult) => { if (active) clearDrafts(`${drafts}${callKey(active)}:`); phone.refresh(); setDone(r); setActive(null); queue.reload(); reloadAgents(); window.scrollTo({ top: 0, behavior: "smooth" }); };
+
+    useShortcuts((e, plain) => {
+        if (!plain) return false;
+        const k = e.key.toLowerCase();
+        if (k === "/") { searchRef.current?.focus(); return true; }
+        if (k === "n" && !active && !busy && !phone.call) { next(); return true; }
+        if (k === "i" && !active) { setInbound(true); return true; }
+        return false;
+    });
 
     const items = queue.data?.items ?? [];
     const workable = items.filter((i) => i.workable);
@@ -64,30 +87,21 @@ export const CcWorkspace = () => {
             <div className="space-y-4 lg:col-span-1">
                 <Card>
                     <div className="space-y-3 p-4">
-                        {me && (
-                            <div className="flex items-center gap-2">
-                                <span className={`h-2.5 w-2.5 rounded-full ${STATUS_DOT[me.status]}`} />
-                                <Select aria-label="My status" value={me.status} onChange={(e) => setStatus(e.target.value as AgentStatus)} className="!mt-0">
-                                    {(["AVAILABLE", "WRAP_UP", "BREAK", "OFFLINE"] as AgentStatus[]).map((s) => <option key={s} value={s}>{AGENT_STATUS_LABEL[s]}</option>)}
-                                    {me.status === "ON_CALL" && <option value="ON_CALL">{AGENT_STATUS_LABEL.ON_CALL}</option>}
-                                </Select>
-                                <span className="whitespace-nowrap text-xs text-[#6b7280]">{fmtDuration(Date.now() - me.since)}</span>
-                            </div>
-                        )}
                         {me && <p className="text-xs text-[#6b7280]">Today: {me.today.calls} calls · {me.today.reached} reached · {me.today.handled} finished</p>}
                         <div className="grid grid-cols-2 gap-2">
-                            <Btn onClick={next} disabled={busy || !!active}><PhoneCall className="h-4 w-4" />Next call</Btn>
+                            <Btn onClick={next} disabled={busy || !!active || !!phone.call}><PhoneCall className="h-4 w-4" />Next call</Btn>
                             <Btn kind="outline" onClick={() => setInbound(true)} disabled={!!active}><PhoneIncoming className="h-4 w-4" />Inbound</Btn>
                         </div>
-                        <Lookup disabled={!!active} onOpen={(c) => { setDone(null); setActive(c); }} />
+                        <Lookup inputRef={searchRef} disabled={!!active} onOpen={(c) => { setDone(null); setActive(c); }} />
+                        <button onClick={() => setHelp(true)} className="hidden items-center gap-1.5 text-xs text-[#6b7280] hover:text-neutral-900 sm:inline-flex"><Keyboard className="h-4 w-4" />Keyboard shortcuts</button>
                     </div>
                 </Card>
 
                 <Card title={<>Queue <span className="font-normal text-[#6b7280]">· {workable.length} ready{waiting.length ? `, ${waiting.length} waiting` : ""}</span></>}>
                     <div className="flex gap-1 overflow-x-auto border-b px-3 py-2">
-                        <button onClick={() => setKind("")} className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ${kind === "" ? "bg-neutral-900 text-white" : "bg-gray-100 text-neutral-700"}`}>All</button>
+                        <button onClick={() => setKind("")} aria-pressed={kind === ""} className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ${kind === "" ? "bg-neutral-900 text-white" : "bg-gray-100 text-neutral-700"}`}>All</button>
                         {(Object.keys(TASK_KIND_LABEL) as TaskKind[]).filter((k) => queue.data?.counts[k] || kind === k).map((k) => (
-                            <button key={k} onClick={() => setKind(k)} className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ${kind === k ? "bg-neutral-900 text-white" : "bg-gray-100 text-neutral-700"}`}>
+                            <button key={k} onClick={() => setKind(k)} aria-pressed={kind === k} className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ${kind === k ? "bg-neutral-900 text-white" : "bg-gray-100 text-neutral-700"}`}>
                                 {TASK_KIND_LABEL[k]} {queue.data?.counts[k] ?? 0}
                             </button>
                         ))}
@@ -95,13 +109,14 @@ export const CcWorkspace = () => {
                     {queue.loading && !queue.data ? <Loading /> : queue.error ? <ErrorNote message={queue.error} onRetry={queue.reload} /> : !items.length ? <Empty>The queue is empty.</Empty> : (
                         <ul className="max-h-[60vh] divide-y divide-[#f1f2f4] overflow-y-auto">
                             {[...workable, ...waiting].map((i) => (
-                                <li key={i.id} className={`px-3 py-2.5 ${active?.task?.id === i.id ? "bg-orange-50" : ""}`}>
+                                <li key={i.id} data-task-id={i.id} className={`px-3 py-2.5 ${active?.task?.id === i.id ? "bg-orange-50" : ""}`}>
                                     <div className="flex items-start gap-2">
                                         <div className="min-w-0 flex-1">
                                             <div className="flex flex-wrap items-center gap-1.5">
                                                 <span className="truncate text-sm font-medium text-neutral-900">{i.customerName}</span>
                                                 <Pill tone={KIND_TONE[i.kind]}>{TASK_KIND_LABEL[i.kind]}</Pill>
                                                 {i.codAmount ? <Pill tone="orange">{money(i.codAmount)}</Pill> : null}
+                                                {i.hasVoicemail ? <Pill tone="blue">Voicemail</Pill> : null}
                                             </div>
                                             <p className="truncate text-xs text-[#6b7280]">{i.reason}</p>
                                             <p className="text-[11px] text-[#9ca3af]">{i.parcelId ?? "—"} · {i.officeName}{i.attempts ? ` · ${i.attempts} tr${i.attempts > 1 ? "ies" : "y"}` : ""}{i.kind === "CALLBACK" ? ` · due ${dayTime(i.dueAt)}` : ""}</p>
@@ -122,14 +137,14 @@ export const CcWorkspace = () => {
             </div>
 
             <div className="lg:col-span-2">
-                {active ? <CallPanel key={active.task?.id ?? active.phone} ctx={active} onFinished={finished} onClose={close} />
+                {active ? <CallPanel key={callKey(active)} ctx={active} onFinished={finished} onClose={close} />
                     : done ? <OutcomeDone r={done} onNext={next} onClose={() => setDone(null)} />
                         : (
                             <Card>
                                 <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
                                     <span className="rounded-full bg-orange-50 p-4"><PhoneCall className="h-8 w-8 text-[#ea690c]" /></span>
                                     <h2 className="text-lg font-semibold">Ready when you are</h2>
-                                    <p className="max-w-md text-sm text-[#6b7280]">“Next call” gives you the most urgent customer: failed deliveries and complaints first, then callbacks, missing locations, confirmations, uncollected parcels and after-delivery checks. You call from your own phone; save the outcome here.</p>
+                                    <p className="max-w-md text-sm text-[#6b7280]">“Next call” gives you the most urgent customer: failed deliveries and complaints first, then callbacks, missing locations, confirmations, uncollected parcels and after-delivery checks. {phone.enabled ? "Press Call to ring them through the system; the outcome form opens when the call ends." : "You call from your own phone; save the outcome here."}</p>
                                     <Btn onClick={next} disabled={busy}><PhoneCall className="h-4 w-4" />Next call</Btn>
                                 </div>
                             </Card>
@@ -137,12 +152,21 @@ export const CcWorkspace = () => {
             </div>
 
             {inbound && <InboundModal onClose={() => setInbound(false)} onOpen={(c) => { setInbound(false); setDone(null); setActive(c); }} />}
+            {help && (
+                <Modal title="Keyboard shortcuts" subtitle="Single keys don't fire while you're typing in a field." onClose={() => setHelp(false)}>
+                    <dl className="space-y-2 text-sm">
+                        {CC_SHORTCUTS.map(([k, what]) => (
+                            <div key={k} className="flex items-center gap-3"><dt className="w-28 shrink-0"><kbd className="rounded border border-[#d1d1d1] bg-gray-50 px-1.5 py-0.5 font-mono text-xs">{k}</kbd></dt><dd>{what}</dd></div>
+                        ))}
+                    </dl>
+                </Modal>
+            )}
             {cancel && <CancelModal item={cancel} onClose={() => setCancel(null)} onDone={() => { setCancel(null); queue.reload(); }} />}
         </div>
     );
 };
 
-const Lookup = ({ onOpen, disabled }: { onOpen: (c: CallContext) => void; disabled: boolean }) => {
+const Lookup = ({ onOpen, disabled, inputRef }: { onOpen: (c: CallContext) => void; disabled: boolean; inputRef: React.Ref<HTMLInputElement> }) => {
     const [q, setQ] = useState("");
     const [hits, setHits] = useState<{ phone: string; name: string | null; parcelIds: string[] }[] | null>(null);
     useEffect(() => {
@@ -154,7 +178,7 @@ const Lookup = ({ onOpen, disabled }: { onOpen: (c: CallContext) => void; disabl
         <div>
             <label className="relative block">
                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a customer: phone, name or parcel ID" aria-label="Find a customer"
+                <input ref={inputRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a customer: phone, name or parcel ID" aria-label="Find a customer"
                     className="h-10 w-full rounded-lg border border-[#d1d1d1] pl-9 pr-3 text-sm focus:border-[#ea690c] focus:outline-none" />
             </label>
             {hits && (

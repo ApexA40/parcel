@@ -8,6 +8,7 @@ import { initPwaInstallPromptCapture } from "./utils/pwaInstallPrompt";
 import { registerServiceWorker } from "./utils/registerServiceWorker";
 import { installExternalLinkHandler } from "./native/navigation";
 import { installAppShell } from "./native/appShell";
+import { installReadOnlyGuard } from "./utils/readOnlyGuard";
 
 // Screens load on demand. After a new deploy, an open tab may ask for a screen file that no longer exists:
 // reload once to pick up the new version (at most once a minute, so a real outage can't loop).
@@ -31,6 +32,9 @@ initPwaInstallPromptCapture();
 registerServiceWorker();
 installExternalLinkHandler();
 installAppShell();
+
+// Local exploring against the live backend: block anything that would change data.
+if (import.meta.env.DEV && import.meta.env.VITE_READ_ONLY === "true") installReadOnlyGuard();
 
 createRoot(document.getElementById("app") as HTMLElement).render(
   <StrictMode>
