@@ -165,9 +165,9 @@ Example: a customer calls the Kumasi station number.
 4. **Choosing an agent** (`routeInbound`):
    1. **The same agent again.** If an open ticket for this number has an owner who is `AVAILABLE`, offer the call to them first.
    2. **Otherwise the agent waiting longest.** Pick the `AVAILABLE` agent for this station (or any station, if `inboundAnyStation` is on) whose `since` is oldest.
-   3. **Offer the call.** Tell the provider to ring that agent (browser identity, or work phone in phone mode) for `offerSeconds` (default 20). Push `call.incoming` to their app. Set `status: OFFERED` and `offeredTo`.
-   4. **Declined or not answered.** Try the next agent. Two missed offers in a row put the agent on `BREAK` with the note "Missed two calls". The app tells them so, and they set themselves back to available.
-   5. **Nobody available.** Put the call in the station's queue with hold music, and play the caller's place in line every 60 seconds. When an agent becomes `AVAILABLE`, take the longest-waiting call first.
+   3. **Offer the call.** Tell the provider to ring that agent (browser identity, or work phone in phone mode) for `offerSeconds` (default 20). Push `call.incoming` to their app. Set `status: OFFERED`, `offeredTo` and `offerExpiresAt`. An agent is offered one call at a time: skip agents whose phone is already ringing.
+   4. **Declined or not answered.** Try the next agent. Both count as a missed offer. Two missed offers in a row put the agent on `BREAK` with the note "Missed two calls". The app tells them so, and they set themselves back to available. Answering, or setting themselves available, resets the count. A declined call needs no outcome.
+   5. **Nobody available.** Put the call in the station's queue with hold music, and play the caller's place in line every 60 seconds. Whenever an agent becomes free, offer them the longest-waiting call first: when they come back from break, when they save an outcome, and when an offer to them ends. An agent coming back from break may be offered a call they missed before; otherwise, at a one-agent station, that caller would wait until `maxWaitSeconds`.
    6. **Waited too long.** After `maxWaitSeconds` (default 180), offer: "Press 1 to leave a message, or hang up and we'll call you back." Either way, create a `CALLBACK` task and set `status: MISSED`.
 5. **The agent answers.**
    - The provider notifies `IN_PROGRESS`. The backend sets `answeredAt` and `agentId`, and moves the agent to `ON_CALL`.
@@ -179,7 +179,7 @@ Example: a customer calls the Kumasi station number.
 - Close it automatically if the customer calls again and is answered, or an agent calls them and gets through.
 - Send `tpl-missed-inbound` once per number per day.
 
-**Voicemail.** Store the voicemail as a recording on the `Call`, and link it to the `CALLBACK` task so the agent can listen before calling back. Voicemail recordings are always kept, whether or not call recording is on; the greeting tells the caller they're leaving a message.
+**Voicemail.** Store the voicemail on the `Call` (`voicemailKey`), and link the call to the `CALLBACK` task (`callId`, `hasVoicemail: true`) so the agent can listen before calling back. Voicemail recordings are always kept, whether or not call recording is on; the greeting tells the caller they're leaving a message.
 
 ---
 
@@ -193,8 +193,8 @@ All endpoints are under `/api-call-center/contact`, with a Bearer token, unless 
 |---|---|---|
 | `POST /telephony/token` | All | Returns `{ provider, token, identity, expiresAt }` for the browser calling kit. `identity` is `agent-{userId}`. The token lasts at most 1 hour, allows incoming calls for that identity only, and outgoing calls only through our voice notification address. The app asks for a new one before it expires. 409 "Calls through the system aren't switched on." if `telephonyEnabled` is off. |
 | `PUT /agents/me/device` | All | `{ mode: "BROWSER" \| "PHONE", phone }`. `phone` is required for `PHONE` and must be a valid Ghana mobile. |
-| `GET /agents/me` | All | As in the main spec, now with `device` and `currentCall` (the live `Call` or `null`). The app reads it on load, so a refresh mid-call shows the call again. |
-| `PUT /agents/me/status` | All | As in the main spec. Refuse `AVAILABLE` while an outcome is still due: 409 "Save the outcome of your last call first." |
+| `GET /agents/me` | All | As in the main spec, with `device`, `currentCall`, `missedOffersInRow` and `statusNote`. `currentCall` is the first that applies: the call the agent is on; the ended call whose outcome isn't saved yet (kept until it is); a call ringing for them (`OFFERED`). Otherwise `null`. The app reads it on load, so a refresh mid-call shows the call or its outcome form again, and polls it when the WebSocket is blocked, so it must show a ringing call. |
+| `POST /agents/me/status` | All | As in the main spec. Refuse `AVAILABLE` while an outcome is still due: 409 "Save the outcome of your last call first." |
 | `POST /calls/outbound` | All | Section 4. Body: `{ taskId }`, `{ ticketId }` or, supervisors only, `{ phone, parcelId }`; optional `useAltPhone`. Returns the `Call`. |
 | `POST /calls/{id}/hangup` | Call's agent, supervisor | Asks the provider to end the call. The status notification then ends it. |
 | `POST /calls/{id}/hold` | Call's agent | `{ on: true \| false }`. Plays hold music to the customer. Hold time is stored. |
@@ -206,9 +206,10 @@ All endpoints are under `/api-call-center/contact`, with a Bearer token, unless 
 
 | Endpoint | Who | What |
 |---|---|---|
-| `GET /calls?agentId&officeId&direction&status&from&to&phone` | Agents: own calls. Supervisors | Call log, newest first, paged. |
+| `GET /calls?agentId&officeId&direction&status&from&to&phone` | Agents: own calls. Supervisors | Call log, newest first. Until a paging format is agreed, at most 200 rows. |
 | `GET /calls/{id}` | As above | One `Call`. |
-| `GET /calls/{id}/recording` | Supervisors; the agent for their own call | Streams the audio (`audio/mpeg`) from **our** storage. Log every play (user, time). 404 if there's none, or it was deleted. |
+| `GET /calls/{id}/recording` | Supervisors; the agent for their own call | Streams the audio (`audio/mpeg`) from **our** storage. Log every play (user, time). 404 with `{ message }` if there's none, or it was deleted. The app fetches it with the Bearer token; never put a token or signed link in a URL for the app. |
+| `GET /calls/{id}/voicemail` | Supervisors; the agent who has claimed the callback task for this call | As above, for the voicemail. A missed call has no agent of its own, so check the task's claim. |
 | `GET /calls/live?officeId` | Supervisors | Calls in progress, waiting and offered, plus each agent's state. For the board. |
 | `GET /calls/stats?officeId&from&to` | Supervisors | Section 6.4. |
 
@@ -216,10 +217,10 @@ All endpoints are under `/api-call-center/contact`, with a Bearer token, unless 
 
 The app needs to hear about a call within a second.
 
-- **Main channel: WebSocket** at `/ws/contact` with the same Bearer token. If the backend uses Spring, STOMP over WebSocket is fine; send to the user's queue `/user/queue/contact`.
-- **Fallback: polling.** If the WebSocket can't connect (some office networks block it), the app polls `GET /agents/me` every 3 seconds. That alone must be enough for an agent to work.
+- **Main channel: WebSocket** at `/ws/contact`. Browsers can't set headers on a WebSocket, so the app's first frame is `{ "type": "auth", "token": "<Bearer token>" }`. Close the socket if the token is invalid or no auth frame arrives within 5 seconds. Frames are plain JSON, one event per frame (not STOMP).
+- **Fallback: polling.** If the WebSocket doesn't open within 5 seconds (some office networks block it), the app polls `GET /agents/me` every 3 seconds, and tries the socket again every 60 seconds. Polling alone must be enough for an agent to work.
 
-Events, each with `{ type, at, call }`:
+Events are `{ type, at, call?, agent?, queue? }`. `agent` is `{ agentId, status, since, note }`; `queue` is `{ officeId, waiting, longestWaitSeconds }`.
 
 | `type` | Sent to | When |
 |---|---|---|
@@ -246,11 +247,12 @@ They must answer within 2 seconds; the provider gives up after a few. Do slow wo
 
 ### 6.5 Changes to existing endpoints (main spec)
 
-- `POST /tasks/{id}/attempt`, `POST /interactions/inbound` and `POST /tickets/{id}/notes` (with `contacted: true`) accept `callId`. When it's given:
-  - the call must belong to this agent and be ended (409 otherwise);
+- `POST /tasks/{id}/attempt`, `POST /interactions/inbound` and `POST /tickets/{id}/notes` accept `callId`. For notes this includes `contacted: false`: the agent called about the ticket and nobody answered. When it's given:
+  - the call must belong to this agent and be ended (409 "End the call before saving the outcome." otherwise);
   - the call times replace `startedAt`/`endedAt` from the app;
   - a call can be linked to one outcome only (409 "This call already has an outcome.").
-- `Interaction` gains `callId`, `answered`, `talkSeconds`, `recordingAvailable` and `outcomeMismatch`.
+- `Interaction` gains `callId`, `answered`, `talkSeconds`, `recordingAvailable`, `recordingConsent` and `outcomeMismatch`.
+- `CcTask` gains `callId` and `hasVoicemail`.
 - The board (`GET /board`) gains the figures in 6.6. Reports gain call cost and service level per station and agent.
 - The QA sample prefers calls with `outcomeMismatch`, and shows the recording when there is one.
 
@@ -265,6 +267,7 @@ They must answer within 2 seconds; the provider gives up after a few. Do slow wo
 | `averageWaitSeconds`, `averageTalkSeconds`, `averageWrapUpSeconds` | |
 | `outgoing`, `outgoingAnswered` | The reach rate, now measured by the provider. |
 | `costTotal`, `currency` | From the provider's notifications. |
+| `byStation[]`, `byAgent[]` | The same figures per station (`officeId`, `officeName`) and per agent (`agentId`, `name`), for the reports page. The shape is `CallStats` in `ccCalls.ts`. |
 
 ---
 
@@ -296,13 +299,15 @@ When it is on:
 | `provider`, `providerCallId`, `providerLegIds[]` | The provider's ids, for support questions. |
 | `direction` | `OUTBOUND`, `INBOUND`. |
 | `status` | See below. |
-| `officeId`, `lineId`, `fromNumber`, `toNumber`, `customerPhone` | |
+| `officeId`, `officeName`, `lineId`, `fromNumber`, `toNumber`, `customerPhone` | |
 | `agentId`, `agentName`, `agentMode` | `agentMode`: `BROWSER` or `PHONE`. |
-| `taskId`, `ticketId`, `parcelId`, `customerName`, `reason` | |
+| `taskId`, `taskKind`, `ticketId`, `ticketRef`, `parcelId`, `customerName`, `reason` | `taskKind` lets the app rebuild the call panel after a refresh; `ticketRef` shows on the incoming-call banner. |
 | `createdAt`, `queuedAt`, `ringingAt`, `answeredAt`, `endedAt` | Epoch ms. |
 | `waitSeconds`, `talkSeconds`, `holdSeconds`, `wrapUpSeconds` | |
 | `hangupBy` (`AGENT`, `CUSTOMER`, `SYSTEM`), `endReason` | `endReason` is the provider's reason, kept as sent. |
 | `offers[]` | `{ agentId, at, result: "ANSWERED" \| "DECLINED" \| "TIMED_OUT" \| "CANCELLED" }` |
+| `offeredTo`, `offerExpiresAt` | While `OFFERED`: who it's ringing for, and until when (the banner's countdown). |
+| `onHold` | True while on hold. |
 | `recordingConsent`, `recordingKey`, `voicemailKey` | Keys into our storage, never provider links. |
 | `cost`, `currency` | |
 | `interactionId` | Set when the outcome is saved. |
@@ -319,12 +324,12 @@ INBOUND:   QUEUED ⇄ OFFERED → IN_PROGRESS → COMPLETED
 ```
 
 - `CANCELLED`: the agent hung up before the customer answered.
-- `ON_HOLD` is not a status; hold is tracked in `holdSeconds`.
+- `ON_HOLD` is not a status; hold is `onHold` now and `holdSeconds` in total.
 
 ### 8.2 Other records
 
 - **`PhoneLine`**: `id`, `officeId`, `number`, `label`, `provider`, `inboundEnabled`, `hours` (per weekday, default the company calling hours), `closedMessage`, `menuEnabled`. Admins edit them (`GET/PUT /phone-lines`). Outgoing calls use the line of the task's station.
-- **Agent**: add `device: { mode, phone }`, `currentCallId`, `missedOffersInRow`.
+- **Agent**: add `device: { mode, phone }`, `currentCallId`, `missedOffersInRow`, and `statusNote` (set when the server changes the status, for example "Missed two calls").
 - **Settings (`CcSettings`)**: add
   - `telephonyEnabled` (false),
   - `provider`,
@@ -338,7 +343,9 @@ INBOUND:   QUEUED ⇄ OFFERED → IN_PROGRESS → COMPLETED
   - `recordingRetentionDays` (90),
   - `allowInternational` (false),
   - `dailySpendCap` (agree with the client).
-- **Templates**: add `tpl-missed-inbound`.
+
+  Validate with `settingsProblems`: `ringTimeoutSeconds` and `offerSeconds` 10–60, `maxWaitSeconds` 30–900, `wrapUpSeconds` 30–600, `recordingRetentionDays` 7–365, `dailySpendCap` 0 or more.
+- **Templates**: add `tpl-missed-inbound`, and refuse to delete it like the other system templates.
 - **Notification log**: every provider notification as received, with `receivedAt`, `providerEventId` and the result, kept for 30 days. Needed for support and to ignore repeats.
 
 ### 8.3 Provider interface
