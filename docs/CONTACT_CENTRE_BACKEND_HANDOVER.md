@@ -2,7 +2,7 @@
 
 For the backend developer. The frontend for the contact centre is finished on sample data: the agent workspace, complaints, supervision, QA, scripts and templates (main spec), and calls through a phone provider (telephony spec). This note lists what the app expects from the server, and where we had to decide something the specs left open.
 
-**The specs still apply.** [CONTACT_CENTRE_BACKEND_SPEC.md](CONTACT_CENTRE_BACKEND_SPEC.md) and [CONTACT_CENTRE_TELEPHONY_SPEC.md](CONTACT_CENTRE_TELEPHONY_SPEC.md) describe the behaviour. We updated both in this PR wherever the app needed something different or more precise. Section 3 below lists every change, so you don't have to diff them.
+**The specs still apply.** [CONTACT_CENTRE_BACKEND_SPEC.md](CONTACT_CENTRE_BACKEND_SPEC.md) and [CONTACT_CENTRE_TELEPHONY_SPEC.md](CONTACT_CENTRE_TELEPHONY_SPEC.md) describe the behaviour. We updated both, alongside this note, wherever the app needed something different or more precise. Section 3 below lists every change, so you don't have to diff them.
 
 ---
 
