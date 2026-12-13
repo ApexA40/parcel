@@ -179,7 +179,7 @@ These are the sample backend's messages. Use the same status codes; the wording 
 
 These are business decisions. We'll get answers from M&M and pass them on.
 
-1. **Provider:** Africa's Talking or Twilio (telephony spec, section 2).
+1. **Provider:** we recommend Africa's Talking, with a local SIP trunk as the backup and Twilio as the last resort (telephony spec, section 2, checked December 2026). The client is asking AT the open questions in writing. Twilio's calls within Ghana cost about $0.53 a minute against AT's GHS 0.20.
 2. **Recording:** legal advice under Act 843 before `recordingEnabled` is switched on.
 3. **Daily spend cap** for calls.
 4. **Service level target:** for example, 80 % of incoming calls answered within 20 seconds.

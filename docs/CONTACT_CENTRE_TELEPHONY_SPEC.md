@@ -49,28 +49,36 @@ Agent's app ───── REST ─────▶ Our backend
 
 ## 2. Choosing the provider (do this first)
 
-We have not confirmed that any provider offers everything below in Ghana. Before writing code, ask the candidates these questions in writing:
+We checked the candidates in December 2026 (sources at the end of this spec). No provider has yet confirmed in writing everything below for Ghana, so ask these questions in writing before writing code:
 
 | Question | Why it matters |
 |---|---|
 | Can we get a Ghana number for each station, for incoming **and** outgoing calls? Fixed-line or mobile? | Customers call back the number they see. |
-| What paperwork is needed? | Twilio, for example, needs a business name, ID, a Ghana business address and a signed letter of authorisation for Ghana numbers. |
-| Does our number show as caller ID on MTN, Telecel and AirtelTigo? | Twilio says domestic outgoing caller ID in Ghana is not guaranteed. If it doesn't show, customers won't answer. |
-| Is there a calling kit for the browser (WebRTC)? | Needed for browser mode. Without it, only phone mode works. |
+| What paperwork is needed? | Expect the business registration certificate and a director's Ghana Card. Twilio also wants a Ghana business address and a signed letter of authorisation. |
+| Does our number show as caller ID on MTN, Telecel and AirtelTigo? | Twilio lists domestic outgoing caller ID in Ghana as "non-guaranteed". If it doesn't show, customers won't answer. |
+| Is there a calling kit for the browser (WebRTC), and is it maintained? | Needed for browser mode. Without it, only phone mode works. |
 | Can it ring a Ghana mobile and connect it to the customer? | Needed for phone mode. |
-| Queues, hold music and call recording? | Needed for incoming calls and quality reviews. |
+| Queues, hold music, voicemail and call recording? | Needed for incoming calls and quality reviews. |
 | Are notifications signed? | Section 9. |
-| Price per minute (to mobiles and landlines), per number per month, and for recording. Billed in cedis or dollars? | For the client's budget. |
+| How many calls at once? | Sets how many agents can be on calls together. |
+| Do you hold an NCA licence or authorisation for voice in Ghana? | The Electronic Communications Act (Act 775) needs one to provide voice telephony. We are the customer; the provider must hold it. |
+| Price per minute (to mobiles and landlines, and incoming), per number per month, and for recording. Billed in cedis or dollars? | For the client's budget. |
 
 **Candidates:**
 
-| Provider | What we know | To check |
+| Provider | What we found (Dec 2026) | To check |
 |---|---|---|
-| **Africa's Talking** (Voice) | Outgoing and incoming calls, queues, menus, recording and call notifications. Live numbers are requested from voice@africastalking.com. | Whether it has Ghana numbers and a browser calling kit. Some listings show voice in Kenya, Uganda and Nigeria only. |
-| **Twilio** | Ghana numbers (about $27 a month each), outgoing to mobiles about $0.1355 a minute, recording about $0.0025 a minute, and a browser calling kit (Voice JavaScript SDK). | The paperwork and caller-ID limits above. Prices are in dollars. |
-| **A local SIP provider** | Some Ghanaian carriers and resellers offer SIP lines. | Needs a server running our own phone software (for example Asterisk). More work for us, so only if the others fail. |
+| **Africa's Talking** (Voice) | Voice is live in Ghana (its help centre lists Ghana with Kenya, Uganda, Tanzania, South Africa, Nigeria, Rwanda and Zambia). Its pricing page shows, in cedis: outgoing **GHS 0.20 a minute**, incoming GHS 0.009, toll-free incoming GHS 0.20, SIP agent outgoing GHS 0.03, conference GHS 0.06; a number costs GHS 500 to set up and GHS 300 a month, plus 15% VAT. Our server answers each call with XML actions (Dial, Record, Enqueue/Dequeue, GetDigits, Say/Play, Redirect, Reject) and gets status notifications, which fits sections 4 and 5. Has a browser kit (`africastalking-client`, WebRTC). | The Ghana rates in writing (we read them on AT's Tanzania site); the type of Ghana number; caller ID; whether the browser kit is maintained; recording price; how many calls at once. Notifications are not known to be signed: use the secret address in section 9. |
+| **Twilio** | Ghana **mobile** numbers only, $27 a month. Outgoing within Ghana costs **$0.5318 a minute to mobiles** and $0.4915 to landlines; incoming $0.1355; recording $0.0025; browser kit $0.004 (pricing page, Oct 2026). Mature browser kit (Voice JavaScript SDK) and signed notifications. | The paperwork (Ghana address, letter of authorisation) and caller ID, listed as non-guaranteed for domestic calls. Billed in dollars, at roughly 25 to 40 times AT's rate per minute. |
+| **A local SIP trunk** (DLP Africa, Telecel SIP Connect, MTN SIP Trunk) | Ghana numbers straight from a licensed carrier. DLP Africa lists GHS 2,500 setup, GHS 150 per channel (one call at a time each) and GHS 120 per number a month, outgoing GHS 0.165 a minute, incoming free. Telecel needs a static IP address. | Needs our own phone server (Asterisk or FreeSWITCH) and a browser SIP phone (JsSIP or SIP.js), and we would write the queues ourselves. Far more work, so only if Africa's Talking fails the checks or call volumes grow large. |
 
-**Recommendation.** Ask Africa's Talking and Twilio the questions above in the same week. Choose Africa's Talking if it answers yes to Ghana numbers, caller ID and the browser kit; otherwise choose Twilio.
+**Ruled out for now:**
+- **Arkesel VoiceConnect.** Ghanaian and billed in cedis, but it is a hosted call centre with its own agent screen. We found no API that lets our server control calls, so it would replace our workspace instead of powering it.
+- **SautiKit (HelloDuty).** A good fit on paper, but Ghana is "coming soon"; only Kenya is live.
+- **Telnyx.** Sells Ghana numbers and added Ghana outgoing routes in May 2025, but publishes no Ghana per-minute prices or caller-ID rules. Ask only if the first two routes fail.
+- **Vonage, Infobip, Africala.** We could not confirm Ghana voice details.
+
+**Recommendation.** Choose **Africa's Talking**, if it confirms in writing: a Ghana number for incoming and outgoing calls, caller ID on all three networks, the GHS rates, and its NCA licence. Keep a local SIP trunk as the backup and Twilio as the last resort. If AT's browser kit turns out to be unmaintained, start agents in phone mode; the app already supports it.
 
 Either way, build behind the provider interface in section 8, so a later switch touches one class.
 
@@ -444,5 +452,14 @@ Sources:
 - Twilio Ghana number requirements: https://www.twilio.com/en-us/guidelines/gh/regulatory
 - Africa's Talking Voice API: https://learn.microsoft.com/en-us/connectors/africastalkingvoice
 - Africa's Talking, what you need to build a call centre: https://help.africastalking.com/en/articles/2900658-what-you-need-to-build-a-call-center
+- Africa's Talking, countries offering voice: https://help.africastalking.com/en/articles/11532624-countries-offering-voice-product
+- Africa's Talking pricing (Ghana voice in cedis): https://africastalking.co.tz/pricing and https://africastalking.com/pricing
+- Africa's Talking browser calling sample: https://github.com/at-voice-code-samples/browser_calls
+- Telnyx Ghana number requirements: https://support.telnyx.com/en/articles/5466525-ghana-did-requirements
+- DLP Africa SIP trunk (Ghana prices): https://dlp.africa/products/sip-trunk
+- SIP providers in Ghana (overview): https://cenaly.com/en/docs/sip-trunks-ghana
+- Arkesel VoiceConnect: https://arkesel.com/voice-connect/
+- SautiKit coverage: https://sautikit.com/blog/voice-api-landscape-africa
+- NCA draft Number Registration Regulations, 2025: https://nca.org.gh/wp-content/uploads/2025/10/Draft-Number-Registration-Regulations.pdf
 
 Prices and coverage change. Confirm them with the provider before committing.
