@@ -21,6 +21,8 @@ export interface Call {
     officeId: string;
     officeName?: string;
     lineId?: string | null;
+    /** The station number's name, e.g. "Customer service", so the agent knows which number the customer rang. */
+    lineLabel?: string | null;
     fromNumber?: string | null;
     toNumber?: string | null;
     customerPhone: string;
@@ -65,6 +67,52 @@ export interface Call {
 }
 
 export interface AgentDevice { mode: AgentMode; phone?: string | null }
+
+/**
+ * One of a station's phone numbers (telephony spec 8.2). A station can have several: customers can ring any of
+ * them, and outgoing calls show one of them as the caller ID.
+ */
+export interface PhoneLine {
+    id: string;
+    officeId: string;
+    officeName?: string;
+    number: string;
+    /** What the number is for, e.g. "Main line" or "Customer service". Agents see it on incoming calls. */
+    label: string;
+    provider?: string;
+    inboundEnabled: boolean;
+    /** Can be shown as the caller ID on outgoing calls. */
+    outboundEnabled: boolean;
+    /** The station's main number for outgoing calls. One per station. */
+    isDefault: boolean;
+    hours?: Record<string, { start: string; end: string } | null>;
+    closedMessage?: string;
+    menuEnabled?: boolean;
+}
+
+const digitsOf = (p: string) => p.replace(/\D/g, "").replace(/^233/, "0");
+
+/** What's wrong with a station number before it's saved, by field. `all` is every line, to catch a number used twice. */
+export const lineProblems = (l: Pick<PhoneLine, "id" | "officeId" | "number" | "label" | "outboundEnabled" | "isDefault">, all: Pick<PhoneLine, "id" | "number">[]) => {
+    const e: Partial<Record<"officeId" | "number" | "label" | "isDefault", string>> = {};
+    if (!l.officeId) e.officeId = "Choose the station.";
+    if (!l.number.trim()) e.number = "Enter the number.";
+    else if (!isGhanaNumber(l.number)) e.number = "Enter a Ghana number, e.g. 030 2xx xxxx or +233 30 2xx xxxx.";
+    else if (all.some((x) => x.id !== l.id && digitsOf(x.number) === digitsOf(l.number))) e.number = "Another station number already uses this.";
+    if (!l.label.trim()) e.label = "Give the number a name, e.g. Main line.";
+    else if (l.label.trim().length > 40) e.label = "Keep the name under 40 characters.";
+    if (l.isDefault && !l.outboundEnabled) e.isDefault = "The main number must be allowed for outgoing calls.";
+    return e;
+};
+
+/**
+ * The number an outgoing call shows (telephony spec section 4): the one the customer called, when calling them back,
+ * else the station's main number, else any of its numbers allowed for outgoing calls. Null when it has none.
+ */
+export const pickOutboundLine = <L extends Pick<PhoneLine, "id" | "officeId" | "outboundEnabled" | "isDefault">>(lines: L[], officeId: string, preferLineId?: string | null): L | null => {
+    const usable = lines.filter((l) => l.officeId === officeId && l.outboundEnabled);
+    return usable.find((l) => l.id === preferLineId) ?? usable.find((l) => l.isDefault) ?? usable[0] ?? null;
+};
 
 /** Settings added by the telephony spec (section 8.2). They sit in CcSettings. */
 export interface TelephonySettings {

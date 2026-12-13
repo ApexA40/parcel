@@ -209,7 +209,10 @@ export const usePhone = (o: { settings: Partial<TelephonySettings>; isAgent: boo
         clearFallback: () => setFallback(null),
         startCall,
         hangup: async () => { await withCall(contactService.hangup); sp.current?.hangup(); setMuted(false); },
-        hold: (on) => withCall((id) => contactService.hold(id, on)),
+        hold: async (on) => {
+            await withCall((id) => contactService.hold(id, on));
+            if (callRef.current?.agentMode !== "PHONE") sp.current?.hold(on);
+        },
         mute: (on) => { sp.current?.mute(on); setMuted(on); },
         digits: (d) => { const c = callRef.current; if (!c) return; if (c.agentMode === "PHONE") contactService.sendDigits(c.id, d); else sp.current?.sendDigits(d); },
         stopRecording: () => withCall(contactService.stopRecording),
@@ -366,6 +369,13 @@ export const DeviceModal = ({ phone, onClose }: { phone: Phone; onClose: () => v
     );
 };
 
+/** Which station number the call uses, so the agent can greet the caller right. */
+const lineNote = (c: Call) => {
+    const name = c.lineLabel ? ` (${c.lineLabel})` : "";
+    if (c.direction === "OUTBOUND") return c.fromNumber ? `The customer sees ${c.fromNumber}${name}` : null;
+    return c.toNumber ? `The customer rang ${c.toNumber}${name}` : null;
+};
+
 /** State, timer and controls for the call in progress (ticket C2). Used in the call panel and the ticket drawer. */
 export const CallControls = ({ phone, call, recordingOn }: { phone: Phone; call: Call; recordingOn: boolean }) => {
     const live = isLive(call);
@@ -395,6 +405,7 @@ export const CallControls = ({ phone, call, recordingOn }: { phone: Phone; call:
                     </div>
                 )}
             </div>
+            {lineNote(call) && <p className="text-xs text-[#6b7280]">{lineNote(call)}</p>}
             {recording && <Btn small kind="ghost" disabled={busy} onClick={() => run(phone.stopRecording)}>Customer doesn't want recording</Btn>}
             {keypad && connected && (
                 <div className="grid w-48 grid-cols-3 gap-1" role="group" aria-label="Keypad">
@@ -446,7 +457,7 @@ export const IncomingBanner = ({ phone }: { phone: Phone }) => {
             <div className="min-w-0 flex-1">
                 <p className="font-semibold text-neutral-900">{c.customerName ?? "Unknown caller"} <span className="font-normal text-[#4b5563]">· {c.customerPhone}</span></p>
                 <p className="text-xs text-[#4b5563]">
-                    {[c.parcelId && `Parcel ${c.parcelId}`, c.ticketRef && `Complaint ${c.ticketRef}`, c.reason, c.officeName].filter(Boolean).join(" · ") || "Incoming call"}
+                    {[c.parcelId && `Parcel ${c.parcelId}`, c.ticketRef && `Complaint ${c.ticketRef}`, c.reason, c.lineLabel ? `${c.officeName ?? "Station"}: ${c.lineLabel}` : c.officeName].filter(Boolean).join(" · ") || "Incoming call"}
                     {left != null && <> · <span className="tabular-nums">{left}s</span> to answer</>}
                 </p>
             </div>
