@@ -111,9 +111,11 @@ test.describe("calls through the phone system", () => {
     });
 
     test("provider down: the app says so and falls back to the agent's own phone", async ({ page }) => {
+        // Open the task first: if the provider is already down when the page loads the calling kit,
+        // the app (rightly) offers "call from your phone" before any Call button appears.
+        const number = await openTaskWithNumber(page, /\d$/);
         await sampleControls(page);
         await page.getByLabel("The phone provider is down").check();
-        const number = await openTaskWithNumber(page, /\d$/);
         await page.getByRole("button", { name: `Call ${number}` }).click();
         await expect(page.getByText(/Call from your phone/)).toBeVisible();
         await expect(page.locator(`a[href="tel:${number}"]`)).toBeVisible();

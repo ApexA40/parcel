@@ -6,6 +6,18 @@ For the backend developer. Thank you for the HR work. We checked the test server
 
 ---
 
+## Update, 13 Dec 2026: sections 2 and 3 are done
+
+We checked the test server's listing again. Thank you; everything we asked for is there:
+- **Dates (section 2):** all 20 records now use epoch milliseconds for date-only fields, including `extendedTo`, `keepUntil` and `Disposal`, which we hadn't listed. Attendance `date`, leave `from`/`to` and the late/absent report's `date` and `expectedAt` correctly stay as text.
+- **Names (section 3):** critical roles, moves and exits now include the names, and training sessions include `attendees` and `attendanceRecordedAt`.
+
+One change on our side to match: before attendance is taken, your attendees arrive with `attended: false`. The app now shows them as "not marked" until `attendanceRecordedAt` is set, so please set it whenever attendance is recorded (even if nobody came).
+
+**Still open:** section 4 (please confirm those five points), and our testing logged in on the test server (section 5, step 2).
+
+---
+
 ## 1. What matches
 
 - **All 160 HR requests the app makes exist on the test server**, with the right methods. This covers the manager and admin paths, and the self-service paths under `/people/me` for riders, front desk, call centre and admin.

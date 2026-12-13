@@ -173,6 +173,15 @@ These are the sample backend's messages. Use the same status codes; the wording 
 | 403 | An agent sends `{ phone }` (only supervisors may); ticket or call from another station. |
 | 400 | No `taskId`, `ticketId` or `phone`; `useAltPhone` without an alternative number; a number outside Ghana while `allowInternational` is off. |
 
+### 3.10 Phone numbers belong to the company, not the station
+
+Changed after this note was first written; the telephony spec, section 1.1, has the details.
+- **One provider account, held by the platform**, and **one main number per company** (tenant). All its stations use it as caller ID, and customers call it back.
+- **Incoming calls find their station from the caller**: their open ticket, else their latest parcel that isn't finished, else any of the company's agents.
+- **`PhoneLine`** gains `tenantId`, and `officeId` is empty for the main line. Company admins only edit hours, messages and the menu; the platform's super admin assigns numbers (`/api-superadmin/phone-lines`).
+- **Billing:** a monthly usage report per company (`/api-superadmin/telephony/usage`), and spend caps per company and for the whole platform.
+- **Station lines** are a later, paid extra.
+
 ---
 
 ## 4. Questions for the client, not for you
