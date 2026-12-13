@@ -7,11 +7,13 @@
  * - numbers ending in 6 answer, then hang up after 6 s ("Customer hung up");
  * - incoming calls come from the demo control ("Ring me"), are offered to an available agent for offerSeconds,
  *   and wait in a queue when nobody is free;
+ * - each station has two numbers: a main line (030…) and a customer-service line (055…). Incoming calls take turns
+ *   between a station's numbers; outgoing calls use pickOutboundLine;
  * - events go to the app through `sampleBus` instead of a WebSocket.
  */
 import {
-    canMove, isEnded, isGhanaNumber, isGhanaMobile, isLive, isOutcomeMismatch, sampleResult, SAMPLE_RING_MS, TELEPHONY_DEFAULTS,
-    type AgentDevice, type Call, type CallEvent, type CallFigures, type CallStatus,
+    canMove, isEnded, isGhanaNumber, isGhanaMobile, isLive, isOutcomeMismatch, lineProblems, pickOutboundLine, sampleResult, SAMPLE_RING_MS, TELEPHONY_DEFAULTS,
+    type AgentDevice, type Call, type CallEvent, type CallFigures, type CallStatus, type PhoneLine,
 } from "../utils/ccCalls";
 import { DAY_MS, HOUR_MS, MIN_MS, normPhone, withinCallingHours, type AgentStatus, type CcSettings, type CcTask, type Interaction, type TaskKind, type Ticket } from "../utils/ccRules";
 
@@ -92,7 +94,17 @@ export const createTelephony = (d: TelephonyDeps) => {
 
     const deviceOf = (agentId: string): AgentDevice => devices.get(agentId) ?? { mode: "BROWSER", phone: null };
     const agent = (agentId?: string | null) => S.agents.find((a) => a.agentId === agentId);
-    const lineOf = (officeId: string) => `030 2${String(ctx.offices.findIndex((o) => o.id === officeId) + 1).padStart(2, "0")} 4400`;
+    // Two numbers per station. Incoming calls take turns between a station's numbers.
+    const lines: PhoneLine[] = ctx.offices.flatMap((o, i) => {
+        const n = String(i + 1).padStart(2, "0");
+        const base = { officeId: o.id, provider: "sample", inboundEnabled: true, outboundEnabled: true };
+        return [
+            { ...base, id: `line-${o.id}`, number: `030 2${n} 4400`, label: "Main line", isDefault: true },
+            { ...base, id: `line-${o.id}-care`, number: `055 2${n} 4401`, label: "Customer service", isDefault: false },
+        ];
+    });
+    const lineView = (l: PhoneLine): PhoneLine => ({ ...l, officeName: officeName(l.officeId) });
+    let ringTurn = 0;
     const stamp = (c: Call) => { c.updatedAt = Math.max(Date.now(), c.updatedAt + 1); };
     const emit = (type: CallEvent["type"], c: Call) => sampleBus.emit({ type, at: Date.now(), call: c });
     const timer = (key: string, ms: number, fn: () => void) => { clearTimeout(timers.get(key)); timers.set(key, setTimeout(() => { timers.delete(key); fn(); }, ms)); };
@@ -189,11 +201,15 @@ export const createTelephony = (d: TelephonyDeps) => {
         const spent = calls.filter((c) => c.createdAt >= Date.now() - (Date.now() % DAY_MS)).reduce((s, c) => s + (c.cost ?? 0), 0);
         if (cap && spent >= cap) fail(409, "Today's call budget is used up. Ask an admin.");
         const officeId = task?.officeId ?? ticket?.officeId ?? (who.officeScope ?? ctx.homeOfficeId);
+        // Call back on the number the customer called, else the station's main number.
+        const calledOn = task?.callId ? calls.find((x) => x.id === task!.callId)?.lineId
+            : ticket ? calls.find((x) => x.direction === "INBOUND" && x.ticketId === ticket!.id)?.lineId : null;
+        const line = pickOutboundLine(lines, officeId, calledOn) ?? fail(409, "This station has no number for outgoing calls. Ask HQ to add one.");
         const dev = deviceOf(who.id);
         const now = Date.now();
         const c: Call = {
             id: id("call"), provider: "sample", providerCallId: id("CA"), direction: "OUTBOUND", status: "INITIATED", officeId, officeName: officeName(officeId),
-            lineId: `line-${officeId}`, fromNumber: lineOf(officeId), toNumber: phone, customerPhone: phone, agentId: who.id, agentName: who.name, agentMode: dev.mode,
+            lineId: line.id, lineLabel: line.label, fromNumber: line.number, toNumber: phone, customerPhone: phone, agentId: who.id, agentName: who.name, agentMode: dev.mode,
             taskId: task?.id ?? null, taskKind: (task?.kind as TaskKind) ?? (ticket ? "TICKET" : null), ticketId: task?.ticketId ?? ticket?.id ?? null, ticketRef: ticket?.ref ?? null,
             parcelId: task?.parcelId ?? ticket?.parcelId ?? body.parcelId ?? null, customerName: task?.customerName ?? ticket?.customerName ?? null,
             createdAt: now, updatedAt: now, recordingConsent: tel().recordingEnabled ? true : null, holdSeconds: 0, offers: [],
@@ -332,11 +348,16 @@ export const createTelephony = (d: TelephonyDeps) => {
         const parcels = ctx.parcels.filter((x) => normPhone(x.recieverPhoneNumber) === p || normPhone(x.senderPhoneNumber ?? "") === p);
         const latest = parcels.find((x) => !x.delivered) ?? parcels[0];
         const ticket = S.tickets.find((t) => t.phone === p && !["RESOLVED", "CLOSED"].includes(t.status));
-        const officeId = latest?.officeId ?? ctx.homeOfficeId;
+        const home = latest?.officeId ?? ctx.homeOfficeId;
+        const open = lines.filter((l) => l.inboundEnabled);
+        const choices = open.filter((l) => l.officeId === home).length ? open.filter((l) => l.officeId === home) : open;
+        const line = choices.length ? choices[ringTurn++ % choices.length] : null;
+        if (!line) return; // no station number takes calls: the provider would refuse it
+        const officeId = line.officeId;
         const now = Date.now();
         const c: Call = {
             id: id("call"), provider: "sample", providerCallId: id("CA"), direction: "INBOUND", status: "QUEUED", officeId, officeName: officeName(officeId),
-            lineId: `line-${officeId}`, fromNumber: p, toNumber: lineOf(officeId), customerPhone: p, customerName: latest?.receiverName ?? ticket?.customerName ?? null,
+            lineId: line.id, lineLabel: line.label, fromNumber: p, toNumber: line.number, customerPhone: p, customerName: latest?.receiverName ?? ticket?.customerName ?? null,
             parcelId: latest?.parcelId ?? null, ticketId: ticket?.id ?? null, ticketRef: ticket?.ref ?? null, reason: reason ?? null,
             createdAt: now, queuedAt: now, updatedAt: now, offers: [], holdSeconds: 0, recordingConsent: tel().recordingEnabled ? true : null,
         };
@@ -447,10 +468,60 @@ export const createTelephony = (d: TelephonyDeps) => {
         return toneWav(match[2] === "voicemail" ? 3 : 2, match[2] === "voicemail" ? 520 : 440);
     });
     on("get", new RegExp(`${BASE}/calls/([^/]+)$`), ({ match, config }) => mine(match[1], whoFrom(config)));
+    // Station numbers: HQ only. A station has one main number; choosing another moves it.
+    const hq = (config: any) => { if (!whoFrom(config).isAdmin) fail(403, "Only HQ manages station numbers."); };
+    const checkLine = (l: PhoneLine) => {
+        if (!ctx.offices.some((o) => o.id === l.officeId)) fail(400, "Choose the station.", { officeId: "Choose the station." });
+        const e = lineProblems(l, lines);
+        const first = Object.values(e)[0];
+        if (first) fail(400, first, e as Record<string, string>);
+    };
+    const settleMain = (l: PhoneLine) => {
+        const mine = lines.filter((x) => x.officeId === l.officeId);
+        if (l.isDefault) mine.forEach((x) => { if (x.id !== l.id) x.isDefault = false; });
+        else if (!mine.some((x) => x.isDefault)) {
+            // Prefer another number, so unticking "main" on one line moves it rather than bouncing back.
+            const next = mine.find((x) => x.id !== l.id && x.outboundEnabled) ?? mine.find((x) => x.outboundEnabled);
+            if (next) next.isDefault = true;
+        }
+    };
+    const lineBody = (b: any): Omit<PhoneLine, "id"> => ({
+        officeId: String(b?.officeId ?? ""), number: String(b?.number ?? "").trim(), label: String(b?.label ?? "").trim(), provider: "sample",
+        inboundEnabled: !!b?.inboundEnabled, outboundEnabled: !!b?.outboundEnabled, isDefault: !!b?.isDefault,
+    });
     on("get", new RegExp(`${BASE}/phone-lines$`), ({ config }) => {
-        const who = whoFrom(config);
-        if (!who.isAdmin) fail(403, "Only HQ manages phone lines.");
-        return ctx.offices.map((o) => ({ id: `line-${o.id}`, officeId: o.id, officeName: o.name, number: lineOf(o.id), label: `${o.name} station`, provider: "sample", inboundEnabled: true }));
+        hq(config);
+        return lines.map(lineView);
+    });
+    on("post", new RegExp(`${BASE}/phone-lines$`), ({ body, config }) => {
+        hq(config);
+        const l: PhoneLine = { id: id("line"), ...lineBody(body) };
+        if (!lines.some((x) => x.officeId === l.officeId && x.isDefault) && l.outboundEnabled) l.isDefault = true;
+        checkLine(l);
+        lines.push(l);
+        settleMain(l);
+        return lineView(l);
+    });
+    on("put", new RegExp(`${BASE}/phone-lines/([^/]+)$`), ({ match, body, config }) => {
+        hq(config);
+        const l = lines.find((x) => x.id === match[1]) ?? fail(404, "That number no longer exists.");
+        const next: PhoneLine = { ...l, ...lineBody(body), id: l.id };
+        checkLine(next);
+        if (next.officeId !== l.officeId && calls.some((c) => c.lineId === l.id && isLive(c))) fail(409, "A call is on this number. Move it when the call ends.");
+        Object.assign(l, next);
+        settleMain(l);
+        lines.filter((x) => x.officeId !== l.officeId).forEach((x) => settleMain(x));
+        return lineView(l);
+    });
+    on("delete", new RegExp(`${BASE}/phone-lines/([^/]+)$`), ({ match, config }) => {
+        hq(config);
+        const i = lines.findIndex((x) => x.id === match[1]);
+        if (i < 0) fail(404, "That number no longer exists.");
+        const l = lines[i];
+        if (calls.some((c) => c.lineId === l.id && isLive(c))) fail(409, "A call is on this number. Remove it when the call ends.");
+        lines.splice(i, 1);
+        if (l.isDefault) { const next = lines.find((x) => x.officeId === l.officeId && x.outboundEnabled); if (next) next.isDefault = true; }
+        return { ok: true };
     });
 
     // ── Hooks for the contact-centre endpoints ────────────────────
@@ -489,6 +560,13 @@ export const createTelephony = (d: TelephonyDeps) => {
         },
         /** Sample history: calls behind the seeded interactions, a recording, an outcome mismatch and a voicemail. */
         seed() {
+            /** The station number a past call used: outgoing on the main line, incoming on either. */
+            const numbers = (officeId: string, direction: Call["direction"], customer: string, k: number): Partial<Call> => {
+                const mine = lines.filter((l) => l.officeId === officeId);
+                const l = direction === "OUTBOUND" ? mine.find((x) => x.isDefault) : mine[k % mine.length];
+                if (!l) return {};
+                return { lineId: l.id, lineLabel: l.label, ...(direction === "OUTBOUND" ? { fromNumber: l.number, toNumber: customer } : { fromNumber: customer, toNumber: l.number }) };
+            };
             const ix = S.interactions.filter((i) => i.channel === "CALL" && i.endedAt).slice(0, 40);
             ix.forEach((i, k) => {
                 const talk = i.reached ? Math.round(((i.endedAt ?? i.startedAt) - i.startedAt) / 1000) : 0;
@@ -500,6 +578,7 @@ export const createTelephony = (d: TelephonyDeps) => {
                     waitSeconds: i.direction === "INBOUND" ? 6 + (k % 5) * 7 : null, wrapUpSeconds: 20 + (k % 4) * 15, hangupBy: i.reached ? (k % 2 ? "CUSTOMER" : "AGENT") : null,
                     cost: Math.round(Math.ceil(talk / 60) * COST_PER_MIN * 100) / 100, currency: "GHS", interactionId: i.id, updatedAt: i.endedAt ?? i.startedAt,
                     recordingConsent: k < 4 ? k !== 2 : null, recordingKey: k < 4 && k !== 2 && i.reached ? `rec-${i.id}` : null, holdSeconds: 0,
+                    ...numbers(i.officeId ?? ctx.homeOfficeId, i.direction, i.phone, k),
                 };
                 calls.push(c);
                 Object.assign(i, { callId: c.id, answered: i.reached, talkSeconds: talk, recordingAvailable: !!c.recordingKey, recordingConsent: c.recordingConsent });
@@ -520,6 +599,7 @@ export const createTelephony = (d: TelephonyDeps) => {
                     id: id("call"), provider: "sample", direction: "INBOUND", status: "MISSED", officeId: p.officeId ?? ctx.homeOfficeId, officeName: officeName(p.officeId),
                     customerPhone: normPhone(p.recieverPhoneNumber), customerName: p.receiverName, parcelId: p.parcelId, createdAt: at, queuedAt: at, endedAt: at + 190_000,
                     waitSeconds: 190, endReason: "max-wait", voicemailKey: "vm-seed", updatedAt: at + 190_000, offers: [], reason: "Parcel",
+                    ...numbers(p.officeId ?? ctx.homeOfficeId, "INBOUND", normPhone(p.recieverPhoneNumber), 1), // the customer-service line
                 };
                 calls.push(c);
                 d.addTask({ kind: "CALLBACK", parcelId: p.parcelId, customerName: p.receiverName, phone: c.customerPhone, officeId: c.officeId, reason: "Missed incoming call", dueAt: at + 190_000, callId: c.id, hasVoicemail: true, createdAt: at + 190_000 });

@@ -6,9 +6,10 @@ import { TICKET_PRIORITY_LABEL, settingsProblems, type CcSettings, type TicketPr
 import { Btn, Card, Check, Field, Input, TextArea, useSubmit } from "../Fleet/fleetUi";
 import { useCc } from "./CcHub";
 import { telephonyOf } from "../../utils/ccCalls";
+import { CcPhoneLines } from "./CcPhoneLines";
 
 export const CcRules = () => {
-    const { settings, reloadSettings, isAdmin } = useCc();
+    const { settings, reloadSettings, isAdmin, stations } = useCc();
     const { showToast } = useToast();
     const { busy, run } = useSubmit();
     const [s, setS] = useState<CcSettings>(settings);
@@ -61,6 +62,7 @@ export const CcRules = () => {
                     <div className="px-4 py-3">{ro ? <p className="text-sm">{s.csatEnabled ? "Customers get a 1–5 satisfaction SMS when a complaint is resolved." : "No satisfaction SMS."}</p> : <Check checked={s.csatEnabled} onChange={(v) => set({ csatEnabled: v })}>Send a 1–5 satisfaction SMS when a complaint is resolved</Check>}</div>
                 </Card>
             </div>
+            {isAdmin && s.telephonyEnabled != null && <CcPhoneLines stations={stations} />}
             {!ro && (
                 <div className="sticky bottom-0 flex flex-wrap items-center justify-end gap-3 border-t bg-white/95 px-4 py-3">
                     {Object.values(e)[0] && <span className="text-xs text-red-600">{Object.values(e)[0]}</span>}

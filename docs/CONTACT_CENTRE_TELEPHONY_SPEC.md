@@ -47,38 +47,29 @@ Agent's app ───── REST ─────▶ Our backend
 
 ---
 
-## 2. Choosing the provider (do this first)
+## 2. The provider: Africa's Talking
 
-We checked the candidates in December 2026 (sources at the end of this spec). No provider has yet confirmed in writing everything below for Ghana, so ask these questions in writing before writing code:
+**Chosen in December 2026.** We compared the options available in Ghana (sources at the end of this spec):
 
-| Question | Why it matters |
-|---|---|
-| Can we get a Ghana number for each station, for incoming **and** outgoing calls? Fixed-line or mobile? | Customers call back the number they see. |
-| What paperwork is needed? | Expect the business registration certificate and a director's Ghana Card. Twilio also wants a Ghana business address and a signed letter of authorisation. |
-| Does our number show as caller ID on MTN, Telecel and AirtelTigo? | Twilio lists domestic outgoing caller ID in Ghana as "non-guaranteed". If it doesn't show, customers won't answer. |
-| Is there a calling kit for the browser (WebRTC), and is it maintained? | Needed for browser mode. Without it, only phone mode works. |
-| Can it ring a Ghana mobile and connect it to the customer? | Needed for phone mode. |
-| Queues, hold music, voicemail and call recording? | Needed for incoming calls and quality reviews. |
-| Are notifications signed? | Section 9. |
-| How many calls at once? | Sets how many agents can be on calls together. |
-| Do you hold an NCA licence or authorisation for voice in Ghana? | The Electronic Communications Act (Act 775) needs one to provide voice telephony. We are the customer; the provider must hold it. |
-| Price per minute (to mobiles and landlines, and incoming), per number per month, and for recording. Billed in cedis or dollars? | For the client's budget. |
+- Africa's Talking Voice is live in Ghana and billed in cedis. Its pricing page shows outgoing calls at GHS 0.20 a minute, incoming at GHS 0.009, and a number at GHS 500 to set up and GHS 300 a month, plus 15% VAT.
+- Our server answers each call with Africa's Talking's call instructions, which fits sections 4 and 5. Section 8.4 maps each step.
+- Its browser calling kit (`africastalking-client`, version 1.0.8, updated September 2026) is already wired into the app.
 
-**Candidates:**
+**Check on the test account before going live.** None of these block building:
+- the Ghana rates, on the account's own pricing page;
+- that our number shows as the caller ID on MTN, Telecel and AirtelTigo (call a team member on each);
+- the callback parameter names in section 8.4;
+- how many calls can run at once on the account;
+- that Africa's Talking holds an NCA licence or authorisation for voice in Ghana. The Electronic Communications Act (Act 775) needs one to provide voice telephony.
 
-| Provider | What we found (Dec 2026) | To check |
+**If Africa's Talking falls short:**
+
+| Option | What we found (Dec 2026) | Trade-off |
 |---|---|---|
-| **Africa's Talking** (Voice) | Voice is live in Ghana (its help centre lists Ghana with Kenya, Uganda, Tanzania, South Africa, Nigeria, Rwanda and Zambia). Its pricing page shows, in cedis: outgoing **GHS 0.20 a minute**, incoming GHS 0.009, toll-free incoming GHS 0.20, SIP agent outgoing GHS 0.03, conference GHS 0.06; a number costs GHS 500 to set up and GHS 300 a month, plus 15% VAT. Our server answers each call with XML actions (Dial, Record, Enqueue/Dequeue, GetDigits, Say/Play, Redirect, Reject) and gets status notifications, which fits sections 4 and 5. Has a browser kit (`africastalking-client`, WebRTC). | The Ghana rates in writing (we read them on AT's Tanzania site); the type of Ghana number; caller ID; whether the browser kit is maintained; recording price; how many calls at once. Notifications are not known to be signed: use the secret address in section 9. |
-| **Twilio** | Ghana **mobile** numbers only, $27 a month. Outgoing within Ghana costs **$0.5318 a minute to mobiles** and $0.4915 to landlines; incoming $0.1355; recording $0.0025; browser kit $0.004 (pricing page, Oct 2026). Mature browser kit (Voice JavaScript SDK) and signed notifications. | The paperwork (Ghana address, letter of authorisation) and caller ID, listed as non-guaranteed for domestic calls. Billed in dollars, at roughly 25 to 40 times AT's rate per minute. |
-| **A local SIP trunk** (DLP Africa, Telecel SIP Connect, MTN SIP Trunk) | Ghana numbers straight from a licensed carrier. DLP Africa lists GHS 2,500 setup, GHS 150 per channel (one call at a time each) and GHS 120 per number a month, outgoing GHS 0.165 a minute, incoming free. Telecel needs a static IP address. | Needs our own phone server (Asterisk or FreeSWITCH) and a browser SIP phone (JsSIP or SIP.js), and we would write the queues ourselves. Far more work, so only if Africa's Talking fails the checks or call volumes grow large. |
+| **A local SIP trunk** (DLP Africa, Telecel SIP Connect, MTN SIP Trunk) | Ghana numbers straight from a licensed carrier. DLP Africa lists GHS 2,500 setup, GHS 150 per channel (one call at a time each) and GHS 120 per number a month, outgoing GHS 0.165 a minute, incoming free. Telecel needs a static IP address. | Needs our own phone server (Asterisk or FreeSWITCH) and a browser SIP phone (JsSIP or SIP.js), and we write the queues ourselves. |
+| **Twilio** | Ghana mobile numbers only, $27 a month. Outgoing within Ghana $0.5318 a minute to mobiles and $0.4915 to landlines; incoming $0.1355 (pricing page, Oct 2026). Mature browser kit and signed notifications. | About 25 to 40 times Africa's Talking's rate per minute, billed in dollars. Needs a Ghana address and a signed letter of authorisation; domestic caller ID is "non-guaranteed". |
 
-**Ruled out for now:**
-- **Arkesel VoiceConnect.** Ghanaian and billed in cedis, but it is a hosted call centre with its own agent screen. We found no API that lets our server control calls, so it would replace our workspace instead of powering it.
-- **SautiKit (HelloDuty).** A good fit on paper, but Ghana is "coming soon"; only Kenya is live.
-- **Telnyx.** Sells Ghana numbers and added Ghana outgoing routes in May 2025, but publishes no Ghana per-minute prices or caller-ID rules. Ask only if the first two routes fail.
-- **Vonage, Infobip, Africala.** We could not confirm Ghana voice details.
-
-**Recommendation.** Choose **Africa's Talking**, if it confirms in writing: a Ghana number for incoming and outgoing calls, caller ID on all three networks, the GHS rates, and its NCA licence. Keep a local SIP trunk as the backup and Twilio as the last resort. If AT's browser kit turns out to be unmaintained, start agents in phone mode; the app already supports it.
+Ruled out: Arkesel VoiceConnect (a hosted call centre with its own agent screen and no call-control API), SautiKit (Ghana not live yet), Telnyx (no Ghana prices or caller-ID rules published). We couldn't confirm Ghana voice details for Vonage, Infobip or Africala.
 
 Either way, build behind the provider interface in section 8, so a later switch touches one class.
 
@@ -111,7 +102,13 @@ Example: an agent works a `FAILED_DELIVERY` task in browser mode.
      - the number is a valid Ghana number (`+233…`). Other countries are refused unless a setting allows them;
      - the agent has no other live call (409 "You're already on a call.");
      - the daily spend cap isn't reached (section 9).
-   - It creates a `Call` with `status: INITIATED`, `direction: OUTBOUND`, the task, ticket and parcel, the customer number, and the station's line as `fromNumber`.
+   - It chooses the station number the customer will see (`pickOutboundLine` in `src/utils/ccCalls.ts`):
+     1. when calling back a caller, the number they rang (the task's `callId`, or the ticket's last incoming call);
+     2. otherwise the station's main number (`isDefault`);
+     3. otherwise any of the station's numbers allowed for outgoing calls.
+
+     If the station has none, it returns 409 "This station has no number for outgoing calls. Ask HQ to add one."
+   - It creates a `Call` with `status: INITIATED`, `direction: OUTBOUND`, the task, ticket and parcel, the customer number, and the chosen number as `lineId`, `lineLabel` and `fromNumber`.
    - It sets the agent to `ON_CALL` with `currentCallId`.
    - It returns the `Call`.
 2. **The app starts the call.**
@@ -122,7 +119,7 @@ Example: an agent works a `FAILED_DELIVERY` task in browser mode.
    - finds the `Call` by `callId`; if it's missing or not `INITIATED`, tells the provider to hang up;
    - answers with instructions:
      1. if recording is on: play the recording notice and start recording (section 7);
-     2. dial the customer number stored on the `Call`, with the station line as caller ID, ringing for `ringTimeoutSeconds` (default 30);
+     2. dial the customer number stored on the `Call`, with its `fromNumber` as caller ID, ringing for `ringTimeoutSeconds` (default 30);
      3. send status notifications to `…/hooks/{provider}/status`.
    - It sets `status: RINGING`.
 4. **Status notifications update the call.** Each one is saved, moves the `Call` forward (section 5) and is pushed to the agent's app as a `call.updated` event (section 6.3):
@@ -155,11 +152,11 @@ Example: an agent works a `FAILED_DELIVERY` task in browser mode.
 
 ## 5. Incoming call, step by step
 
-Example: a customer calls the Kumasi station number.
+Example: a customer calls one of the Kumasi station's numbers. A station can have several (section 8.2); customers can ring any of them.
 
 1. **The provider asks our backend what to do** (`…/hooks/{provider}/voice`, incoming). The backend:
-   - finds the `PhoneLine` (station) for the number dialled;
-   - creates a `Call` with `direction: INBOUND`, `status: QUEUED`, the customer number and the station;
+   - finds the `PhoneLine` for the number dialled, and so the station. A number with `inboundEnabled` off is refused;
+   - creates a `Call` with `direction: INBOUND`, `status: QUEUED`, the customer number, the station, and the number rung as `lineId`, `lineLabel` and `toNumber`. The agent sees the number's name on the incoming call, e.g. "Kumasi Adum: Customer service";
    - looks the number up as `GET /customers/{phone}` does, and stores `customerName`, the latest open `parcelId` and any open `ticketId`.
 2. **Out of hours.** If the line is outside its opening hours (`PhoneLine.hours`, default the company calling hours):
    - play the closed message, with the opening hours;
@@ -199,13 +196,13 @@ All endpoints are under `/api-call-center/contact`, with a Bearer token, unless 
 
 | Endpoint | Who | What |
 |---|---|---|
-| `POST /telephony/token` | All | Returns `{ provider, token, identity, expiresAt }` for the browser calling kit. `identity` is `agent-{userId}`. The token lasts at most 1 hour, allows incoming calls for that identity only, and outgoing calls only through our voice notification address. The app asks for a new one before it expires. 409 "Calls through the system aren't switched on." if `telephonyEnabled` is off. |
+| `POST /telephony/token` | All | Returns `{ provider, token, identity, expiresAt, iceServers? }` for the browser calling kit. `provider` is `africastalking`. `identity` is `agent-{userId}`. The token lasts at most 1 hour, allows incoming calls for that identity only, and outgoing calls only through our voice notification address. The app asks for a new one before it expires, and starts using it between calls. How to get it from Africa's Talking: section 8.4. 409 "Calls through the system aren't switched on." if `telephonyEnabled` is off. |
 | `PUT /agents/me/device` | All | `{ mode: "BROWSER" \| "PHONE", phone }`. `phone` is required for `PHONE` and must be a valid Ghana mobile. |
 | `GET /agents/me` | All | As in the main spec, with `device`, `currentCall`, `missedOffersInRow` and `statusNote`. `currentCall` is the first that applies: the call the agent is on; the ended call whose outcome isn't saved yet (kept until it is); a call ringing for them (`OFFERED`). Otherwise `null`. The app reads it on load, so a refresh mid-call shows the call or its outcome form again, and polls it when the WebSocket is blocked, so it must show a ringing call. |
 | `POST /agents/me/status` | All | As in the main spec. Refuse `AVAILABLE` while an outcome is still due: 409 "Save the outcome of your last call first." |
 | `POST /calls/outbound` | All | Section 4. Body: `{ taskId }`, `{ ticketId }` or, supervisors only, `{ phone, parcelId }`; optional `useAltPhone`. Returns the `Call`. |
 | `POST /calls/{id}/hangup` | Call's agent, supervisor | Asks the provider to end the call. The status notification then ends it. |
-| `POST /calls/{id}/hold` | Call's agent | `{ on: true \| false }`. Plays hold music to the customer. Hold time is stored. |
+| `POST /calls/{id}/hold` | Call's agent | `{ on: true \| false }`. Stores `onHold` and the hold time. With Africa's Talking, the browser kit holds the call itself, so the server only records it; in phone mode return 409 "Hold isn't available when taking calls on your phone." |
 | `POST /calls/{id}/decline` | Offered agent | Declines an incoming offer at once, so the next agent is tried without waiting for the timeout. |
 | `POST /calls/{id}/recording` | Call's agent | `{ action: "STOP" }` when the customer asks not to be recorded. Stops recording and deletes what was recorded of this call. Sets `recordingConsent: false`. |
 | `POST /calls/{id}/digits` | Call's agent | `{ digits }`, for menus when calling a business. Phone mode only; the browser kit sends digits itself. |
@@ -286,7 +283,7 @@ They must answer within 2 seconds; the provider gives up after a few. Do slow wo
 When it is on:
 1. **Notice first.** Play `recordingNotice` before the agent or customer is connected, on every recorded call, outgoing and incoming. The notice says how to opt out (tell the agent).
 2. **Opting out.** The agent presses "Customer doesn't want recording". The backend:
-   - stops the recording through the provider;
+   - stops the recording through the provider. Africa's Talking records a whole call and can't stop part-way, so instead never store that call's recording: delete it at the provider when the recording notification arrives;
    - deletes the part already recorded;
    - sets `recordingConsent: false`.
 3. **Our storage.** When the recording notification arrives:
@@ -307,7 +304,7 @@ When it is on:
 | `provider`, `providerCallId`, `providerLegIds[]` | The provider's ids, for support questions. |
 | `direction` | `OUTBOUND`, `INBOUND`. |
 | `status` | See below. |
-| `officeId`, `officeName`, `lineId`, `fromNumber`, `toNumber`, `customerPhone` | |
+| `officeId`, `officeName`, `lineId`, `lineLabel`, `fromNumber`, `toNumber`, `customerPhone` | `lineLabel` is the station number's name, so agents know which number the customer rang. |
 | `agentId`, `agentName`, `agentMode` | `agentMode`: `BROWSER` or `PHONE`. |
 | `taskId`, `taskKind`, `ticketId`, `ticketRef`, `parcelId`, `customerName`, `reason` | `taskKind` lets the app rebuild the call panel after a refresh; `ticketRef` shows on the incoming-call banner. |
 | `createdAt`, `queuedAt`, `ringingAt`, `answeredAt`, `endedAt` | Epoch ms. |
@@ -336,7 +333,13 @@ INBOUND:   QUEUED ⇄ OFFERED → IN_PROGRESS → COMPLETED
 
 ### 8.2 Other records
 
-- **`PhoneLine`**: `id`, `officeId`, `number`, `label`, `provider`, `inboundEnabled`, `hours` (per weekday, default the company calling hours), `closedMessage`, `menuEnabled`. Admins edit them (`GET/PUT /phone-lines`). Outgoing calls use the line of the task's station.
+- **`PhoneLine`**: one of a station's phone numbers. A station usually has several.
+  - Fields: `id`, `officeId`, `number`, `label` (e.g. "Main line", "Customer service"), `provider`, `inboundEnabled` (customers can ring it), `outboundEnabled` (can be the caller ID on outgoing calls), `isDefault` (the station's main number for outgoing calls), `hours` (per weekday, default the company calling hours), `closedMessage`, `menuEnabled`.
+  - HQ manages them on the rules page: `GET /phone-lines`, `POST /phone-lines`, `PUT /phone-lines/{id}`, `DELETE /phone-lines/{id}`. Admins only (403 "Only HQ manages station numbers.").
+  - Validate with `lineProblems` (`src/utils/ccCalls.ts`): a Ghana number, not already used by another line, a name of up to 40 characters, and a main number must allow outgoing calls. Field errors in `data`, as elsewhere.
+  - One main number per station. Making a line the main one clears it on the station's other lines. Removing or unticking the main number moves it to another of the station's outgoing numbers. A new line becomes main if its station has none.
+  - Refuse to remove a line, or move it to another station, while a call is live on it (409).
+  - Outgoing calls choose a line as in section 4, step 1.
 - **Agent**: add `device: { mode, phone }`, `currentCallId`, `missedOffersInRow`, and `statusNote` (set when the server changes the status, for example "Missed two calls").
 - **Settings (`CcSettings`)**: add
   - `telephonyEnabled` (false),
@@ -372,6 +375,54 @@ interface TelephonyProvider {
   downloadRecording(url): stream
 }
 ```
+
+### 8.4 Africa's Talking
+
+How each step maps onto Africa's Talking Voice. The action and parameter names come from Africa's Talking's voice documentation; confirm them on the test account (section 2), and keep them inside the `AfricasTalkingProvider` class.
+
+**Setup.**
+- One application on Africa's Talking per server (test and live apart). Its API key lives in the backend's configuration only.
+- Every station number points its voice callback at `…/hooks/africastalking/{secret}/voice` (section 9: Africa's Talking doesn't sign its callbacks).
+
+**Browser token** (`POST /telephony/token`).
+- The backend asks `POST https://webrtc.africastalking.com/capability-token/request`, with the `apiKey` header and:
+  - `username`: the application's username;
+  - `clientName`: `agent-{userId}`;
+  - `phoneNumber`: the agent's station main number;
+  - `incoming` and `outgoing`: true;
+  - `expire`: `3600s`.
+- It returns `{ provider: "africastalking", token, identity: "agent-{userId}", expiresAt }`.
+- Africa's Talking addresses that browser as `{username}.agent-{userId}`.
+
+**The kit always dials a call id, never a number.**
+- The app's kit calls `client.call(callId)`, for outgoing calls and to answer an offered incoming call.
+- Africa's Talking then posts to the voice callback with the agent's browser as `callerNumber` and our `callId` as `clientDialedNumber`.
+- The backend looks the call up, checks it belongs to that agent, and answers with XML:
+
+| The call | Answer with |
+|---|---|
+| `OUTBOUND`, `INITIATED`, this agent's | `<Say>` the recording notice if recording is on, then `<Dial phoneNumbers="{toNumber}" callerId="{fromNumber}" record="{true\|false}"/>`. Set `RINGING`. |
+| `INBOUND`, `OFFERED` to this agent | `<Dequeue phoneNumber="{toNumber}" name="{callId}"/>`, which connects the caller waiting in that call's own queue. |
+| Anything else | `<Reject/>`. |
+
+**Incoming calls.**
+- A customer rings a station number. Africa's Talking posts to the voice callback with `direction` inbound, `callerNumber` and `destinationNumber`.
+- The backend creates the `Call` (section 5) and answers:
+  - closed: `<Say>` the closed message, then `<Record>` for voicemail;
+  - open: `<Say>` the recording notice if on, an optional menu with `<GetDigits>`, then `<Enqueue name="{callId}" holdMusic="{url}"/>`. Every caller waits in a queue of their own, named after the call.
+- Offers stay ours (section 5, step 4). The app shows the incoming call from our own `call.incoming` event. When the agent presses Answer, their kit dials the `callId` and gets the `<Dequeue>` above.
+- So declines, time-outs and re-offers need nothing from Africa's Talking: the caller keeps waiting in their queue.
+- Phone mode: start a call from the line to the agent's work phone (`POST https://voice.africastalking.com/call`, `from` the line, `to` the agent's phone). When the agent answers, the callback gets the same answers as above.
+- **Check on the test account:** whether a caller waiting in `<Enqueue>` can be moved to voicemail after `maxWaitSeconds`. If not, offer "press 1 to leave a message" with `<GetDigits>` before queueing, and at `maxWaitSeconds` create the `CALLBACK` task and leave the caller waiting.
+
+**Notifications.**
+- Each update to a call arrives at the same callback. When the call ends, `isActive` is `0`, with `durationInSeconds`, `amount`, `currencyCode`, `hangupCause`, and `recordingUrl` when recording was on.
+- Map them to our statuses (section 8.1), keeping the provider's text in `endReason`.
+- `<Record>` posts the voicemail's `recordingUrl`. Download it into our storage, then delete it at the provider (section 7).
+
+**In the browser.** Mute, hold, keypad digits and hang-up go through the kit (`mute`/`unmute`, `hold`/`unhold`, `dtmf`, `hangup`). The app also tells our server about hang-up and hold, as for any provider.
+
+**Limit to plan around.** Africa's Talking records a whole call and can't stop part-way (section 7, step 2).
 
 ---
 
@@ -409,8 +460,8 @@ interface TelephonyProvider {
 
 ## 11. Build order
 
-**T0 · Choose the provider (section 2).** Then:
-- buy a test number;
+**T0 · Set up Africa's Talking (section 2).**
+- open the test application and buy a test number;
 - set up the account for the test server only, with its own notification addresses.
 
 The live server gets its own account or sub-account. Never point test notifications at live.
@@ -426,7 +477,7 @@ The live server gets its own account or sub-account. Never point test notificati
 **T2 · Phone mode, hold and the call log.**
 
 **T3 · Incoming calls.**
-- `PhoneLine`;
+- `PhoneLine`, with several numbers per station (section 8.2);
 - opening hours;
 - routing, offers and the queue;
 - missed and after-hours callbacks;
