@@ -92,7 +92,8 @@ export const createTelephony = (d: TelephonyDeps) => {
 
     const deviceOf = (agentId: string): AgentDevice => devices.get(agentId) ?? { mode: "BROWSER", phone: null };
     const agent = (agentId?: string | null) => S.agents.find((a) => a.agentId === agentId);
-    const lineOf = (officeId: string) => `030 2${String(ctx.offices.findIndex((o) => o.id === officeId) + 1).padStart(2, "0")} 4400`;
+    /** One main number for the company; every station uses it (telephony spec 1.1). */
+    const MAIN_LINE = { id: "line-main", number: "030 220 4400" };
     const stamp = (c: Call) => { c.updatedAt = Math.max(Date.now(), c.updatedAt + 1); };
     const emit = (type: CallEvent["type"], c: Call) => sampleBus.emit({ type, at: Date.now(), call: c });
     const timer = (key: string, ms: number, fn: () => void) => { clearTimeout(timers.get(key)); timers.set(key, setTimeout(() => { timers.delete(key); fn(); }, ms)); };
@@ -193,7 +194,7 @@ export const createTelephony = (d: TelephonyDeps) => {
         const now = Date.now();
         const c: Call = {
             id: id("call"), provider: "sample", providerCallId: id("CA"), direction: "OUTBOUND", status: "INITIATED", officeId, officeName: officeName(officeId),
-            lineId: `line-${officeId}`, fromNumber: lineOf(officeId), toNumber: phone, customerPhone: phone, agentId: who.id, agentName: who.name, agentMode: dev.mode,
+            lineId: MAIN_LINE.id, fromNumber: MAIN_LINE.number, toNumber: phone, customerPhone: phone, agentId: who.id, agentName: who.name, agentMode: dev.mode,
             taskId: task?.id ?? null, taskKind: (task?.kind as TaskKind) ?? (ticket ? "TICKET" : null), ticketId: task?.ticketId ?? ticket?.id ?? null, ticketRef: ticket?.ref ?? null,
             parcelId: task?.parcelId ?? ticket?.parcelId ?? body.parcelId ?? null, customerName: task?.customerName ?? ticket?.customerName ?? null,
             createdAt: now, updatedAt: now, recordingConsent: tel().recordingEnabled ? true : null, holdSeconds: 0, offers: [],
@@ -332,11 +333,12 @@ export const createTelephony = (d: TelephonyDeps) => {
         const parcels = ctx.parcels.filter((x) => normPhone(x.recieverPhoneNumber) === p || normPhone(x.senderPhoneNumber ?? "") === p);
         const latest = parcels.find((x) => !x.delivered) ?? parcels[0];
         const ticket = S.tickets.find((t) => t.phone === p && !["RESOLVED", "CLOSED"].includes(t.status));
-        const officeId = latest?.officeId ?? ctx.homeOfficeId;
+        // The station comes from the caller: their open complaint, else their latest parcel (telephony spec 5, step 1).
+        const officeId = ticket?.officeId ?? latest?.officeId ?? ctx.homeOfficeId;
         const now = Date.now();
         const c: Call = {
             id: id("call"), provider: "sample", providerCallId: id("CA"), direction: "INBOUND", status: "QUEUED", officeId, officeName: officeName(officeId),
-            lineId: `line-${officeId}`, fromNumber: p, toNumber: lineOf(officeId), customerPhone: p, customerName: latest?.receiverName ?? ticket?.customerName ?? null,
+            lineId: MAIN_LINE.id, fromNumber: p, toNumber: MAIN_LINE.number, customerPhone: p, customerName: latest?.receiverName ?? ticket?.customerName ?? null,
             parcelId: latest?.parcelId ?? null, ticketId: ticket?.id ?? null, ticketRef: ticket?.ref ?? null, reason: reason ?? null,
             createdAt: now, queuedAt: now, updatedAt: now, offers: [], holdSeconds: 0, recordingConsent: tel().recordingEnabled ? true : null,
         };
@@ -450,7 +452,7 @@ export const createTelephony = (d: TelephonyDeps) => {
     on("get", new RegExp(`${BASE}/phone-lines$`), ({ config }) => {
         const who = whoFrom(config);
         if (!who.isAdmin) fail(403, "Only HQ manages phone lines.");
-        return ctx.offices.map((o) => ({ id: `line-${o.id}`, officeId: o.id, officeName: o.name, number: lineOf(o.id), label: `${o.name} station`, provider: "sample", inboundEnabled: true }));
+        return [{ ...MAIN_LINE, officeId: null, label: "Main line", provider: "sample", inboundEnabled: true }];
     });
 
     // ── Hooks for the contact-centre endpoints ────────────────────

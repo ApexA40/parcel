@@ -130,7 +130,8 @@ export interface LiveCalls {
     queues: { officeId: string; officeName: string; waiting: number; longestWaitSeconds: number }[];
 }
 
-export interface PhoneLine { id: string; officeId: string; officeName?: string; number: string; label: string; provider?: string; inboundEnabled: boolean; hours?: Record<string, { start: string; end: string } | null>; closedMessage?: string; menuEnabled?: boolean }
+/** A company's phone number. officeId is null for the company's main line, set for a station line (telephony spec 1.1). */
+export interface PhoneLine { id: string; officeId: string | null; officeName?: string; number: string; label: string; provider?: string; inboundEnabled: boolean; hours?: Record<string, { start: string; end: string } | null>; closedMessage?: string; menuEnabled?: boolean }
 
 export interface AttemptResult {
     task: CcTask;

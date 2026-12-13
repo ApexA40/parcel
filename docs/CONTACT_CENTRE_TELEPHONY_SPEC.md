@@ -4,7 +4,7 @@ For the backend developer, with a matching part for the frontend developer (part
 
 This spec adds real calling to the contact centre. It covers:
 - outgoing calls placed from the app,
-- incoming calls to each station's number,
+- incoming calls to the company's number,
 - live call status on the agent's screen and on the supervisor's board, and
 - recordings.
 
@@ -25,7 +25,7 @@ There are four parties:
 | **Agent's app** (browser) | Shows the call and its state. In browser mode it also carries the agent's voice, using the provider's calling kit. It **never** talks to the provider's API directly, and never holds provider keys. |
 | **Our backend** | Decides who is called, from which number, and who gets an incoming call. Keeps the call record. Receives the provider's notifications and passes them on to the app. Holds all provider keys. |
 | **Phone provider** | Connects the calls to the phone network. Asks our backend what to do at each step and reports each change of state. |
-| **Customer** | Any phone. Sees the station's number. |
+| **Customer** | Any phone. Sees the delivery company's number (section 1.1). |
 
 ```
 Agent's app ───── REST ─────▶ Our backend
@@ -45,6 +45,39 @@ Agent's app ───── REST ─────▶ Our backend
 1. **The server decides who is called.** The app sends a task, ticket or call id, never a number for the provider to dial. When the provider asks "what now?", the backend looks up the call record and answers with the number stored there. This stops anyone from using our account to call premium numbers (toll fraud).
 2. **The server owns the call record.** The app shows what the server says. If the app and the provider disagree, the provider's notification wins.
 
+### 1.1 Phone numbers: one per company
+
+The platform serves many delivery companies (tenants). Numbers belong to a **company**, not to a station.
+
+**One provider account, run by the platform.**
+- The platform holds the provider account and its keys: one account for the test server and a separate one for live.
+- Companies never get provider keys or accounts of their own.
+- The platform pays the provider, and charges each company for its own calls (cost is stored on every call, section 8.1).
+
+**Each company gets one main number.**
+- When a company switches calls on, the platform's super admin buys a number from the provider and assigns it to that company as its **main line**.
+- All of that company's stations use it:
+  - outgoing calls show it as caller ID, whichever station the parcel belongs to;
+  - customers call it back, and the call is routed to the right station from the caller's parcel (section 5).
+- One number is the cheapest. The company prints one number on receipts and its website, and customers learn it.
+
+**Stages.**
+
+| Stage | Numbers |
+|---|---|
+| Testing | One number on the test account. Calls go only to the team's own phones. |
+| First company live | One main number for that company. |
+| Each company that joins | One main number each. A company's customers only ever see their own company's number. |
+| Later, only if a company asks | Extra numbers for particular stations, as a paid extra. A station with its own line uses it instead of the main line; the others keep the main line. |
+
+**Rules that follow from this.**
+- Every call belongs to exactly one company:
+  - outgoing: the company of the agent and the task;
+  - incoming: the company the dialled number is assigned to.
+- A company's agents and supervisors never see, get offered or hear another company's calls.
+- Calling hours, limits and the daily spend cap are per company (they're in the company's settings).
+- A company with calls switched on but no main line can't place calls: `POST /calls/outbound` returns 409 "This company has no phone number yet. Ask the platform to assign one."
+
 ---
 
 ## 2. Choosing the provider (do this first)
@@ -53,14 +86,15 @@ We have not confirmed that any provider offers everything below in Ghana. Before
 
 | Question | Why it matters |
 |---|---|
-| Can we get a Ghana number for each station, for incoming **and** outgoing calls? Fixed-line or mobile? | Customers call back the number they see. |
+| Can we get a Ghana number for incoming **and** outgoing calls? Fixed-line or mobile? One to start, more later as companies join. Can numbers be added to the same account, ideally through the API? | Customers call back the number they see. Each company that joins needs its own number (section 1.1). |
 | What paperwork is needed? | Twilio, for example, needs a business name, ID, a Ghana business address and a signed letter of authorisation for Ghana numbers. |
 | Does our number show as caller ID on MTN, Telecel and AirtelTigo? | Twilio says domestic outgoing caller ID in Ghana is not guaranteed. If it doesn't show, customers won't answer. |
 | Is there a calling kit for the browser (WebRTC)? | Needed for browser mode. Without it, only phone mode works. |
 | Can it ring a Ghana mobile and connect it to the customer? | Needed for phone mode. |
 | Queues, hold music and call recording? | Needed for incoming calls and quality reviews. |
 | Are notifications signed? | Section 9. |
-| Price per minute (to mobiles and landlines), per number per month, and for recording. Billed in cedis or dollars? | For the client's budget. |
+| Price per minute (to mobiles and landlines), per number per month, and for recording. Billed in cedis or dollars? Lower rates as volume grows? | For the client's budget. |
+| Is the cost of each call reported (in the final notification or a report)? | To charge each company for its own calls. |
 
 **Candidates:**
 
@@ -103,7 +137,7 @@ Example: an agent works a `FAILED_DELIVERY` task in browser mode.
      - the number is a valid Ghana number (`+233…`). Other countries are refused unless a setting allows them;
      - the agent has no other live call (409 "You're already on a call.");
      - the daily spend cap isn't reached (section 9).
-   - It creates a `Call` with `status: INITIATED`, `direction: OUTBOUND`, the task, ticket and parcel, the customer number, and the station's line as `fromNumber`.
+   - It creates a `Call` with `status: INITIATED`, `direction: OUTBOUND`, the task, ticket and parcel, the customer number, and the caller ID as `fromNumber`: the station's own line if it has one, otherwise the company's main line (section 1.1).
    - It sets the agent to `ON_CALL` with `currentCallId`.
    - It returns the `Call`.
 2. **The app starts the call.**
@@ -114,7 +148,7 @@ Example: an agent works a `FAILED_DELIVERY` task in browser mode.
    - finds the `Call` by `callId`; if it's missing or not `INITIATED`, tells the provider to hang up;
    - answers with instructions:
      1. if recording is on: play the recording notice and start recording (section 7);
-     2. dial the customer number stored on the `Call`, with the station line as caller ID, ringing for `ringTimeoutSeconds` (default 30);
+     2. dial the customer number stored on the `Call`, with `fromNumber` as caller ID, ringing for `ringTimeoutSeconds` (default 30);
      3. send status notifications to `…/hooks/{provider}/status`.
    - It sets `status: RINGING`.
 4. **Status notifications update the call.** Each one is saved, moves the `Call` forward (section 5) and is pushed to the agent's app as a `call.updated` event (section 6.3):
@@ -147,12 +181,17 @@ Example: an agent works a `FAILED_DELIVERY` task in browser mode.
 
 ## 5. Incoming call, step by step
 
-Example: a customer calls the Kumasi station number.
+Example: a customer of M&M calls M&M's main number about a parcel at the Kumasi station.
 
 1. **The provider asks our backend what to do** (`…/hooks/{provider}/voice`, incoming). The backend:
-   - finds the `PhoneLine` (station) for the number dialled;
-   - creates a `Call` with `direction: INBOUND`, `status: QUEUED`, the customer number and the station;
-   - looks the number up as `GET /customers/{phone}` does, and stores `customerName`, the latest open `parcelId` and any open `ticketId`.
+   - finds the `PhoneLine` for the number dialled, and so the **company**. An unknown number: tell the provider to hang up, and log it;
+   - looks the caller up within that company, as `GET /customers/{phone}` does, and stores `customerName`, the latest open `parcelId` and any open `ticketId`;
+   - works out the **station**:
+     1. the line's station, if the line belongs to one (a station line, section 1.1);
+     2. otherwise the station of the caller's open ticket;
+     3. otherwise the station of their most recent parcel that isn't delivered or collected;
+     4. otherwise none: the call goes to any free agent of the company;
+   - creates a `Call` with `direction: INBOUND`, `status: QUEUED`, the customer number, the company and the station.
 2. **Out of hours.** If the line is outside its opening hours (`PhoneLine.hours`, default the company calling hours):
    - play the closed message, with the opening hours;
    - set `status: AFTER_HOURS`;
@@ -164,7 +203,7 @@ Example: a customer calls the Kumasi station number.
    - Keep it to one level; the agent sees the customer's parcels anyway.
 4. **Choosing an agent** (`routeInbound`):
    1. **The same agent again.** If an open ticket for this number has an owner who is `AVAILABLE`, offer the call to them first.
-   2. **Otherwise the agent waiting longest.** Pick the `AVAILABLE` agent for this station (or any station, if `inboundAnyStation` is on) whose `since` is oldest.
+   2. **Otherwise the agent waiting longest.** Pick the company's `AVAILABLE` agent for this station whose `since` is oldest. If `inboundAnyStation` is on, or the call has no station, any of the company's agents will do. Never offer a call to another company's agent.
    3. **Offer the call.** Tell the provider to ring that agent (browser identity, or work phone in phone mode) for `offerSeconds` (default 20). Push `call.incoming` to their app. Set `status: OFFERED`, `offeredTo` and `offerExpiresAt`. An agent is offered one call at a time: skip agents whose phone is already ringing.
    4. **Declined or not answered.** Try the next agent. Both count as a missed offer. Two missed offers in a row put the agent on `BREAK` with the note "Missed two calls". The app tells them so, and they set themselves back to available. Answering, or setting themselves available, resets the count. A declined call needs no outcome.
    5. **Nobody available.** Put the call in the station's queue with hold music, and play the caller's place in line every 60 seconds. Whenever an agent becomes free, offer them the longest-waiting call first: when they come back from break, when they save an outcome, and when an offer to them ends. An agent coming back from break may be offered a call they missed before; otherwise, at a one-agent station, that caller would wait until `maxWaitSeconds`.
@@ -328,7 +367,17 @@ INBOUND:   QUEUED ⇄ OFFERED → IN_PROGRESS → COMPLETED
 
 ### 8.2 Other records
 
-- **`PhoneLine`**: `id`, `officeId`, `number`, `label`, `provider`, `inboundEnabled`, `hours` (per weekday, default the company calling hours), `closedMessage`, `menuEnabled`. Admins edit them (`GET/PUT /phone-lines`). Outgoing calls use the line of the task's station.
+- **`PhoneLine`**: `id`, `tenantId`, `officeId` (empty for the company's main line; set for a station line), `number`, `label`, `provider`, `inboundEnabled`, `hours` (per weekday, default the company calling hours), `closedMessage`, `menuEnabled`.
+  - Each company with calls on has exactly one main line, and at most one line per station.
+  - The number's callback address at the provider points at our notification endpoints (section 6.4).
+  - **Company admins** see their own lines (`GET /phone-lines`) and change only `label`, `inboundEnabled`, `hours`, `closedMessage` and `menuEnabled` (`PUT /phone-lines/{id}`). They can't add, remove or move numbers.
+  - **The platform's super admin** manages numbers:
+    - `GET /api-superadmin/phone-lines?tenantId`;
+    - `POST /api-superadmin/phone-lines` `{ tenantId, officeId?, number, provider }`, after buying the number from the provider;
+    - `PUT /api-superadmin/phone-lines/{id}` to reassign or switch it off.
+
+    A number belongs to one company at a time. When a number moves to another company, keep its old calls with the old company.
+  - Caller ID: outgoing calls use the station's line if there is one, otherwise the main line.
 - **Agent**: add `device: { mode, phone }`, `currentCallId`, `missedOffersInRow`, and `statusNote` (set when the server changes the status, for example "Missed two calls").
 - **Settings (`CcSettings`)**: add
   - `telephonyEnabled` (false),
@@ -342,11 +391,12 @@ INBOUND:   QUEUED ⇄ OFFERED → IN_PROGRESS → COMPLETED
   - `recordingEnabled` (false),
   - `recordingRetentionDays` (90),
   - `allowInternational` (false),
-  - `dailySpendCap` (agree with the client).
+  - `dailySpendCap` (per company; agree with each company).
 
   Validate with `settingsProblems`: `ringTimeoutSeconds` and `offerSeconds` 10–60, `maxWaitSeconds` 30–900, `wrapUpSeconds` 30–600, `recordingRetentionDays` 7–365, `dailySpendCap` 0 or more.
 - **Templates**: add `tpl-missed-inbound`, and refuse to delete it like the other system templates.
 - **Notification log**: every provider notification as received, with `receivedAt`, `providerEventId` and the result, kept for 30 days. Needed for support and to ignore repeats.
+- **Usage for billing** (platform super admin): `GET /api-superadmin/telephony/usage?month=yyyy-mm` returns, per company: `tenantId`, `tenantName`, `numbers` (count), `calls`, `minutesOut`, `minutesIn`, `cost` and `currency`, totalled from the calls' `cost`. Number rental is added by the platform when it invoices.
 
 ### 8.3 Provider interface
 
@@ -379,7 +429,8 @@ interface TelephonyProvider {
   - Dial only numbers stored on the `Call` (section 1).
   - Ghana numbers only, unless `allowInternational`.
   - At most 1 live call per agent.
-  - A daily spend cap for the company: when it's reached, refuse new outgoing calls with "Today's call budget is used up. Ask an admin." and alert the admins.
+  - A daily spend cap for each company: when it's reached, refuse that company's new outgoing calls with "Today's call budget is used up. Ask an admin." and alert its admins.
+  - A platform-wide daily cap as well, set by the super admin, so one mistake can't run up the whole account. When it's reached, alert the super admin.
 - **Answer the provider fast.** Within 2 seconds. Do slow work after answering.
 - **Stuck calls.** A job every minute asks the provider about any call that has been `RINGING` for over 2 minutes, or `IN_PROGRESS` for over 2 hours. It fixes the status. Agents left `ON_CALL` without a live call go to `WRAP_UP`.
 - **Privacy.** Customer numbers appear in call logs, so the same rules apply as for `GET /customers/{phone}` (main spec section 7). Recordings follow section 7 above.
@@ -402,7 +453,7 @@ interface TelephonyProvider {
 ## 11. Build order
 
 **T0 · Choose the provider (section 2).** Then:
-- buy a test number;
+- get **one** test number;
 - set up the account for the test server only, with its own notification addresses.
 
 The live server gets its own account or sub-account. Never point test notifications at live.
@@ -418,7 +469,8 @@ The live server gets its own account or sub-account. Never point test notificati
 **T2 · Phone mode, hold and the call log.**
 
 **T3 · Incoming calls.**
-- `PhoneLine`;
+- `PhoneLine`, with the company's main line;
+- working out the station from the caller (section 5, step 1);
 - opening hours;
 - routing, offers and the queue;
 - missed and after-hours callbacks;
@@ -428,7 +480,13 @@ The live server gets its own account or sub-account. Never point test notificati
 
 **T5 · Recordings (section 7)**, only after legal advice. Voicemail can come with T3, since it's a message the caller chooses to leave.
 
+**T6 · More companies.** Needed before a second company switches calls on:
+- super admin endpoints to assign numbers to companies (section 8.2);
+- the usage report for billing;
+- the platform-wide spend cap.
+
 **Later.**
+- Station lines for companies that ask for them (section 1.1).
 - Transfer to another agent or the station manager.
 - Supervisor listening in.
 - Number masking between riders and customers (needs an international provider).
