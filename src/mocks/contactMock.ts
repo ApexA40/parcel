@@ -10,6 +10,7 @@ import {
     type Ticket, type TicketCategory, type TicketPriority, type TicketStatus, type DispositionInput,
 } from "../utils/ccRules";
 import type { AgentRow, AttemptResult, Customer360, ParcelSummary, QueueItem } from "../services/contactService";
+import { createTelephony } from "./telephonyMock";
 
 type Handler = (ctx: { params: URLSearchParams; body: any; match: RegExpMatchArray; config?: any }) => unknown;
 type On = (method: string, pattern: RegExp, handler: Handler) => void;
@@ -314,6 +315,7 @@ export const registerContact = (on: On, ctx: Ctx) => {
         { id: "tpl-location", name: "Share your location", channel: "SMS", body: "Hi {{customerName}}, to deliver parcel {{parcelId}} quickly, tap this link and share your location: {{locationLink}}", useFor: ["ADDRESS_FIX", "LOCATION_LINK_SENT"] },
         { id: "tpl-storage", name: "Uncollected reminder", channel: "SMS", body: "Hi {{customerName}}, parcel {{parcelId}} is waiting for you at {{stationName}}. Storage charges apply after 7 days. Prefer home delivery? Call {{stationPhone}}.", useFor: ["STORAGE_REMINDER"] },
         { id: "tpl-ticket", name: "Complaint received", channel: "SMS", body: "Hi {{customerName}}, we've logged your complaint as {{ticketRef}} and will update you soon. Sorry for the trouble. – {{agentName}}" },
+        { id: "tpl-missed-inbound", name: "Missed incoming call", channel: "SMS", body: "Hello {{customerName}}, sorry we missed your call. We'll call you back as soon as the line opens. M&M Parcel Services" },
         { id: "tpl-csat", name: "Satisfaction survey", channel: "SMS", body: "Your complaint {{ticketRef}} has been resolved. How did we do? Reply 1 (poor) to 5 (excellent)." },
         { id: "tpl-wa-eta", name: "Out for delivery (WhatsApp)", channel: "WHATSAPP", body: "Hello {{customerName}} 👋 Your parcel {{parcelId}} is out for delivery today. Please keep GHS {{amount}} ready. Live tracking: {{trackingLink}}" },
     ];
@@ -425,6 +427,10 @@ export const registerContact = (on: On, ctx: Ctx) => {
     review(reached.find((i) => i.agentId === "agent-kojo"), [4, 20, 15, 12, 6, 8, 4], "DISPUTED", "Didn't confirm who he was speaking to before giving the amount. Outcome code didn't match the notes.", { disputeNote: "The customer gave her full name first, it's at the start of the call." });
     review(reached.find((i) => i.agentId === "agent-mawuli"), [10, 18, 16, 13, 13, 8, 5], "ACKNOWLEDGED", "Good. Check the delivery fee before quoting it.");
 
+    // ── Calls through the (sample) phone provider ────────────────
+    const tel = createTelephony({ S, on, BASE, whoFrom, fail, ctx, officeName, addTask, sendSms, id, now: NOW });
+    tel.seed();
+
     // ── Endpoints ─────────────────────────────────────────────────
     on("get", new RegExp(`${BASE}/settings$`), ({ config }) => { whoFrom(config); return S.settings; });
     on("put", new RegExp(`${BASE}/settings$`), ({ body, config }) => {
@@ -482,7 +488,10 @@ export const registerContact = (on: On, ctx: Ctx) => {
         const t = task404(match[1], who);
         if (t.status !== "OPEN") fail(409, "This one has already been finished.");
         if (t.claimedById && t.claimedById !== who.id && t.claimedAt && Date.now() - t.claimedAt < S.settings.claimMinutes * MIN_MS) fail(409, `${t.claimedByName} is working on this.`);
-        return applyOutcome({ task: t, kind: t.kind, parcelId: t.parcelId, phone: t.phone, customerName: t.customerName, input: { code: body?.disposition, fields: body?.fields, notes: body?.notes, complaintCategory: body?.complaintCategory, startedAt: Number(body?.startedAt), endedAt: Number(body?.endedAt), phoneUsed: body?.phoneUsed }, who, direction: "OUTBOUND" });
+        const times = tel.outcomeTimes(who, body?.callId);
+        const r = applyOutcome({ task: t, kind: t.kind, parcelId: t.parcelId, phone: t.phone, customerName: t.customerName, input: { code: body?.disposition, fields: body?.fields, notes: body?.notes, complaintCategory: body?.complaintCategory, startedAt: Number(body?.startedAt), endedAt: Number(body?.endedAt), phoneUsed: body?.phoneUsed, ...times }, who, direction: "OUTBOUND" });
+        tel.linkOutcome(body?.callId, r.interaction);
+        return r;
     });
     on("post", new RegExp(`${BASE}/tasks$`), ({ body, config }) => {
         const who = whoFrom(config);
@@ -547,7 +556,10 @@ export const registerContact = (on: On, ctx: Ctx) => {
         const who = whoFrom(config);
         if (!/^0\d{9}$/.test(normPhone(body?.phone))) fail(400, "Check the highlighted fields", { phone: "Enter a 10-digit number starting with 0" });
         const p = parcel(body.parcelId);
-        return applyOutcome({ task: null, kind: "INBOUND", parcelId: body.parcelId, phone: body.phone, customerName: body.customerName || p?.receiverName, input: { code: body.disposition, fields: body.fields, notes: body.notes, complaintCategory: body.complaintCategory, startedAt: Number(body.startedAt), endedAt: Number(body.endedAt) }, who, direction: "INBOUND" });
+        const times = tel.outcomeTimes(who, body?.callId);
+        const r = applyOutcome({ task: null, kind: "INBOUND", parcelId: body.parcelId, phone: body.phone, customerName: body.customerName || p?.receiverName, input: { code: body.disposition, fields: body.fields, notes: body.notes, complaintCategory: body.complaintCategory, startedAt: Number(body.startedAt), endedAt: Number(body.endedAt), ...times }, who, direction: "INBOUND" });
+        tel.linkOutcome(body?.callId, r.interaction);
+        return r;
     });
     on("get", new RegExp(`${BASE}/interactions$`), ({ params, config }) => {
         const who = whoFrom(config);
@@ -606,11 +618,15 @@ export const registerContact = (on: On, ctx: Ctx) => {
         const t = ticketOr404(match[1], who);
         if (!String(body?.text ?? "").trim()) fail(400, "Check the highlighted fields", { text: "Write the note" });
         const contacted = !!body.contacted;
+        const times = tel.outcomeTimes(who, body?.callId);
         t.notes.push({ at: Date.now(), byName: who.name, text: contacted ? `Spoke to the customer: ${body.text.trim()}` : body.text.trim(), internal: contacted ? false : !!body.internal });
         if (contacted) {
             t.firstResponseAt ??= Date.now();
             if (t.status === "WAITING_CUSTOMER") t.status = "OPEN";
-            S.interactions.unshift({ id: id("ix"), direction: "OUTBOUND", channel: "CALL", ticketId: t.id, taskKind: "TICKET", parcelId: t.parcelId, phone: t.phone, customerName: t.customerName, officeId: t.officeId, agentId: who.id, agentName: who.name, startedAt: Date.now() - 3 * MIN_MS, endedAt: Date.now(), disposition: "TICKET_UPDATE", notes: body.text.trim(), reached: true });
+            const ix: Interaction = { id: id("ix"), direction: "OUTBOUND", channel: "CALL", ticketId: t.id, taskKind: "TICKET", parcelId: t.parcelId, phone: t.phone, customerName: t.customerName, officeId: t.officeId, agentId: who.id, agentName: who.name, startedAt: Date.now() - 3 * MIN_MS, endedAt: Date.now(), disposition: "TICKET_UPDATE", notes: body.text.trim(), reached: true };
+            if (times) Object.assign(ix, times);
+            S.interactions.unshift(ix);
+            tel.linkOutcome(body?.callId, ix);
             S.tasks.filter((x) => x.ticketId === t.id && x.status === "OPEN" && x.kind === "TICKET").forEach((x) => Object.assign(x, { status: "DONE", doneAt: Date.now(), doneByName: who.name }));
         }
         return t;
@@ -695,7 +711,7 @@ export const registerContact = (on: On, ctx: Ctx) => {
 
     // Agents, board, reports
     const agentRows = (who: Who, params?: URLSearchParams): AgentRow[] => {
-        const since = new Date(); since.setHours(0, 0, 0, 0);
+        const since = new Date(); since.setUTCHours(0, 0, 0, 0);
         return inScope(S.agents, who, params).map((a) => {
             const today = S.interactions.filter((i) => i.agentId === a.agentId && i.channel === "CALL" && i.startedAt >= since.getTime());
             const k = kpisOf(today);
@@ -708,9 +724,11 @@ export const registerContact = (on: On, ctx: Ctx) => {
         const who = whoFrom(config);
         if (!["AVAILABLE", "BREAK", "OFFLINE", "WRAP_UP"].includes(body?.status)) fail(400, "Choose Available, Break or Offline");
         const a = S.agents.find((x) => x.agentId === who.id) ?? fail(403, "Only call-centre agents have a status.");
+        tel.beforeStatus(who, body.status);
         if (a.status !== body.status) a.since = Date.now();
         a.status = body.status;
         if (body.status !== "WRAP_UP") { S.tasks.filter((t) => t.claimedById === who.id && t.status === "OPEN").forEach((t) => Object.assign(t, { claimedById: null, claimedByName: null, claimedAt: null })); a.currentTaskId = null; }
+        tel.afterStatus(who, body.status);
         return agentRows(who).find((x) => x.agentId === who.id);
     });
     on("get", new RegExp(`${BASE}/board$`), ({ params, config }) => {
@@ -726,10 +744,10 @@ export const registerContact = (on: On, ctx: Ctx) => {
         const tks = inScope(S.tickets, who, params).filter((t) => !["RESOLVED", "CLOSED"].includes(t.status));
         const cats = new Map<TicketCategory, number>();
         tks.forEach((t) => cats.set(t.category, (cats.get(t.category) ?? 0) + 1));
-        const since = new Date(); since.setHours(0, 0, 0, 0);
+        const since = new Date(); since.setUTCHours(0, 0, 0, 0);
         const todayIx = inScope(S.interactions, who, params).filter((i) => i.startedAt >= since.getTime());
         const hourly = Array.from({ length: 12 }, (_, k) => k + 8).map((hour) => {
-            const l = todayIx.filter((i) => i.channel === "CALL" && new Date(i.startedAt).getHours() === hour);
+            const l = todayIx.filter((i) => i.channel === "CALL" && new Date(i.startedAt).getUTCHours() === hour);
             return { hour, calls: l.length, reached: l.filter((i) => i.reached).length };
         });
         const agents = agentRows(who, params);
@@ -803,17 +821,18 @@ export const registerContact = (on: On, ctx: Ctx) => {
         supervisorOnly(who, "pick calls for review");
         const reviewed = new Set(S.qa.map((q) => q.interactionId));
         const week = Date.now() - 7 * DAY_MS;
-        const pool = inScope(S.interactions, who, params).filter((i) => i.channel === "CALL" && i.reached && i.startedAt >= week && !reviewed.has(i.id));
+        // Calls the provider says were answered but were saved as unreached are always in, and go first (telephony spec 4.6).
+        const pool = inScope(S.interactions, who, params).filter((i) => i.channel === "CALL" && (i.reached || i.outcomeMismatch) && i.startedAt >= week && !reviewed.has(i.id));
         const out: Interaction[] = [];
         for (const a of inScope(S.agents, who, params)) {
             const done = S.qa.filter((q) => q.agentId === a.agentId && q.at >= week).length;
             const mine = pool.filter((i) => i.agentId === a.agentId);
             // Spread across outcomes: one of each disposition first, then the rest.
             const seen = new Set<string>();
-            const spread = [...mine.filter((i) => { const k = i.disposition ?? ""; if (seen.has(k)) return false; seen.add(k); return true; }), ...mine];
+            const spread = [...mine.filter((i) => i.outcomeMismatch), ...mine.filter((i) => { const k = i.disposition ?? ""; if (seen.has(k)) return false; seen.add(k); return true; }), ...mine];
             out.push(...[...new Set(spread)].slice(0, Math.max(0, S.settings.qaPerAgentWeekly - done)));
         }
-        return out;
+        return out.sort((a, b) => Number(!!b.outcomeMismatch) - Number(!!a.outcomeMismatch));
     });
     on("post", new RegExp(`${BASE}/qa$`), ({ body, config }) => {
         const who = whoFrom(config);

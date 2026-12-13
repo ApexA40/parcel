@@ -10,7 +10,7 @@ import { useToast } from "../../components/ui/toast";
 import { formatCurrency, formatPhoneNumber } from "../../utils/dataHelpers";
 import frontdeskService from "../../services/frontdeskService";
 import riderService from "../../services/riderService";
-import { duplicateCount, groupActive, sinceAssigned, type ActiveParcel, type ActiveRider } from "./activeDeliveries";
+import { duplicateCount, groupActive, sinceAssigned, type ActiveParcel, type ActiveRider } from "./activeDeliveriesData";
 const FAIL_REASONS = ["Customer not reachable", "Customer not available", "Wrong or incomplete address", "Customer refused the parcel", "Customer asked to reschedule", "Other"];
 const initials = (n: string) => n.split(" ").filter(Boolean).map((x) => x[0]).join("").slice(0, 2).toUpperCase();
 

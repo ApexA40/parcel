@@ -9,6 +9,7 @@ import { useTheme } from "../contexts/ThemeContext";
 import { API_V2 } from "../config/api";
 import { HR_SECTIONS } from "../screens/People/hrSections";
 import { CC_SECTIONS } from "../screens/Contact/ccSections";
+import { confirmLogout } from "../utils/unsavedGuard";
 
 interface NavbarProps {
     onMenuClick: () => void;
@@ -172,6 +173,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onMenuClick }) => {
                     <div className="flex items-center gap-4 flex-1">
                         <button
                             onClick={onMenuClick}
+                            aria-label="Open menu"
                             className="rounded-lg p-2 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-all duration-200 hover:scale-105 lg:hidden"
                         >
                             <Menu size={24} />
@@ -384,7 +386,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onMenuClick }) => {
                                 Cancel
                             </button>
                             <button
-                                onClick={() => { logout(); navigate("/login"); }}
+                                onClick={() => { if (!confirmLogout()) return; logout(); navigate("/login"); }}
                                 className="flex-1 px-4 py-2.5 rounded-lg bg-red-600 text-white text-sm font-medium hover:bg-red-700 transition-colors"
                             >
                                 Logout

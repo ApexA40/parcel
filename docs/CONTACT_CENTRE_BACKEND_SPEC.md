@@ -75,6 +75,7 @@ The field names match the TypeScript types in `ccRules.ts` and `contactService.t
 | `codAmount` | Cash to collect on delivery. It raises priority. |
 | `ticketPriority` | Copied from the ticket for `TICKET` tasks. |
 | `doneAt`, `doneByName` | When cancelled, `doneByName` holds "name: reason". |
+| `callId`, `hasVoicemail` | With calls through a phone provider: the missed incoming call a `CALLBACK` came from, and whether it left a voicemail (telephony spec). |
 
 **Queue items** (`QueueItem`) add three fields computed when the list is read:
 - `priority { score, reasons[] }`, from `taskPriority`.
@@ -94,7 +95,7 @@ Fields:
 
 Messages sent by the system use `agentId: "system"`, `agentName: "ParcelFlow"`.
 
-When a phone provider is added, also store `providerCallId`, `recordingUrl` and `recordingConsent`.
+With calls through a phone provider, also store `callId`, `answered`, `talkSeconds`, `recordingAvailable`, `recordingConsent` and `outcomeMismatch` (telephony spec, 6.5). Never store or send the provider's recording link.
 
 ### 2.3 Ticket: a complaint
 
@@ -252,6 +253,7 @@ Customer flags in the sample backend:
 | Method and path | Who | Notes |
 |---|---|---|
 | `GET /agents?officeId` | All | Each `AgentRow` adds `today { calls, reached, handled, avgHandleSec }` and `currentCustomer`. |
+| `GET /agents/me` | All | This agent's `AgentRow`. With calls through a phone provider it adds `device`, `currentCall`, `missedOffersInRow` and `statusNote` (telephony spec, 6.1). |
 | `POST /agents/me/status` | Agent | `{ status }`. Agents may set `AVAILABLE`, `WRAP_UP`, `BREAK` or `OFFLINE`; `ON_CALL` is set by claiming a task. Keep a history of changes for time-on-break reports. |
 | `GET /board?officeId` | All | `{ at, queue[], tickets, agents[], today, hourly[], alerts[] }`. `queue[]` has per kind `{ open, workable, overdue, oldestAt }`. `tickets` has `{ open, atRisk, breached, unassigned, responseOverdue, byCategory[] }`. `today` is `CcKpis`. `hourly` covers 08–19 local time `{ hour, calls, reached }`. `alerts` are plain sentences (below). |
 | `GET /reports?from&to&officeId&agentId` | All | `ReportResponse`: `total` (`CcKpis`), `agents[]` (KPIs plus `qaCount`), `days[]`, `dispositions[]`, `ticketCategories[]`, `sla`. **Agents get only their own row and totals.** The `agents[]` rows are everyone who handled the station's contacts in the period, including agents from other stations and managers who made calls, so the rows add up to the total. |
@@ -308,7 +310,7 @@ QA averages should feed the call-centre agent's HR performance review (People sp
 | `DELETE /articles/{id}` | Supervisor | |
 | `GET /templates` | All | |
 | `POST /templates`, `PUT /templates/{id}` | Supervisor | Validate with `templateProblems`: unknown `{{fields}}` are rejected. |
-| `DELETE /templates/{id}` | Supervisor | Refuse to delete a template the system sends: `tpl-missed`, `tpl-confirm`, `tpl-pickup`, `tpl-location`, `tpl-storage`, `tpl-ticket`, `tpl-csat`. Edit those instead. |
+| `DELETE /templates/{id}` | Supervisor | Refuse to delete a template the system sends: `tpl-missed`, `tpl-confirm`, `tpl-pickup`, `tpl-location`, `tpl-storage`, `tpl-ticket`, `tpl-csat`, and with telephony `tpl-missed-inbound`. Edit those instead. |
 
 Template fields: `customerName` (first name), `parcelId`, `stationName`, `stationPhone`, `trackingLink`, `locationLink`, `amount`, `date`, `agentName`, `ticketRef`. Fill them on the server for system messages. The frontend fills them for messages agents send.
 
@@ -396,9 +398,10 @@ This is specified in full in **`docs/CONTACT_CENTRE_TELEPHONY_SPEC.md`**:
 - recordings, security, failure handling and build order.
 
 What it changes in this spec:
-- `POST /tasks/{id}/attempt`, `POST /interactions/inbound` and ticket notes with `contacted: true` accept a `callId`. The call's real times replace the agent's timer.
+- `POST /tasks/{id}/attempt`, `POST /interactions/inbound` and ticket notes accept a `callId`. The call's real times replace the agent's timer.
 - `Interaction` gains `callId`, `answered`, `talkSeconds`, `recordingAvailable` and `outcomeMismatch`.
-- `GET /agents/me` gains `device` and `currentCall`; an agent with an unsaved outcome can't go `AVAILABLE`.
+- `GET /agents/me` gains `device`, `currentCall`, `missedOffersInRow` and `statusNote`; an agent with an unsaved outcome can't go `AVAILABLE`.
+- Tasks gain `callId` and `hasVoicemail`.
 - The board and reports gain queue, service-level and cost figures.
 - Settings gain the telephony fields; templates gain `tpl-missed-inbound`.
 

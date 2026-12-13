@@ -11,6 +11,7 @@ import type {
     AgentStatus, Article, CcKpis, CcSettings, CcTask, DispositionCode, DispositionField, Interaction, MessageTemplate, Priority, QaReview,
     ResolutionCode, Ticket, TicketCategory, TicketPriority, TicketStatus, Channel, TaskKind,
 } from "../utils/ccRules";
+import type { AgentDevice, Call, CallDirection, CallStats, CallStatus } from "../utils/ccCalls";
 
 export type { Result };
 
@@ -107,7 +108,30 @@ export interface AttemptInput {
     complaintCategory?: TicketCategory;
     /** Number actually dialled (main or alternative). */
     phoneUsed?: string;
+    /** The provider call this outcome is for. Its times replace startedAt and endedAt on the server. */
+    callId?: string | null;
 }
+/** GET /agents/me: this agent's row, how they take calls, and the call they're on or still owe an outcome for. */
+export interface AgentMe extends AgentRow {
+    device: AgentDevice;
+    /** The live call, or the ended call whose outcome isn't saved yet. Null otherwise. */
+    currentCall: Call | null;
+    missedOffersInRow?: number;
+    /** Set when the server changed the status, e.g. "Missed two calls". */
+    statusNote?: string | null;
+}
+
+export interface TelephonyToken { provider: string; token: string; identity: string; expiresAt: number }
+
+export interface LiveCalls {
+    at: number;
+    calls: Call[];
+    agents: (AgentRow & { device?: AgentDevice | null; currentCall?: Call | null })[];
+    queues: { officeId: string; officeName: string; waiting: number; longestWaitSeconds: number }[];
+}
+
+export interface PhoneLine { id: string; officeId: string; officeName?: string; number: string; label: string; provider?: string; inboundEnabled: boolean; hours?: Record<string, { start: string; end: string } | null>; closedMessage?: string; menuEnabled?: boolean }
+
 export interface AttemptResult {
     task: CcTask;
     interaction: Interaction;
@@ -173,7 +197,7 @@ class ContactService {
     lookup = (q: string) => this.call<{ phone: string; name: string | null; parcelIds: string[] }[]>("get", "/lookup", undefined, { q });
     customer = (phone: string) => this.call<Customer360>("get", `/customers/${encodeURIComponent(phone)}`);
     /** An inbound call or walk-in contact not tied to a queue item. */
-    logInbound = (i: { phone: string; customerName?: string; parcelId?: string | null; startedAt: number; endedAt: number; disposition: DispositionCode; fields?: Partial<Record<DispositionField, string>>; notes?: string; complaintCategory?: TicketCategory }) =>
+    logInbound = (i: { callId?: string | null; phone: string; customerName?: string; parcelId?: string | null; startedAt: number; endedAt: number; disposition: DispositionCode; fields?: Partial<Record<DispositionField, string>>; notes?: string; complaintCategory?: TicketCategory }) =>
         this.call<AttemptResult>("post", "/interactions/inbound", i);
     sendMessage = (m: { phone: string; channel: Channel; body: string; parcelId?: string | null; ticketId?: string | null; taskId?: string | null; templateId?: string | null }) =>
         this.call<Interaction>("post", "/messages", m);
@@ -184,7 +208,7 @@ class ContactService {
     openTicket = (t: { category: TicketCategory; priority?: TicketPriority; summary: string; phone: string; customerName: string; parcelId?: string | null; channel: Ticket["channel"]; officeId?: string }) =>
         this.call<Ticket>("post", "/tickets", t);
     /** `contacted`: the agent spoke to the customer (counts as the first response and is logged as a call). */
-    addNote = (id: string, text: string, internal: boolean, contacted = false) => this.call<Ticket>("post", `/tickets/${id}/notes`, { text, internal, contacted });
+    addNote = (id: string, text: string, internal: boolean, contacted = false, callId?: string | null) => this.call<Ticket>("post", `/tickets/${id}/notes`, { text, internal, contacted, ...(callId ? { callId } : {}) });
     assignTicket = (id: string, agentId: string | null) => this.call<Ticket>("post", `/tickets/${id}/assign`, { agentId });
     setTicketStatus = (id: string, status: TicketStatus, note?: string) => this.call<Ticket>("post", `/tickets/${id}/status`, { status, note });
     setTicketPriority = (id: string, priority: TicketPriority, reason: string) => this.call<Ticket>("post", `/tickets/${id}/priority`, { priority, reason });
@@ -193,6 +217,42 @@ class ContactService {
     reopen = (id: string, reason: string) => this.call<Ticket>("post", `/tickets/${id}/reopen`, { reason });
     /** Satisfaction score from the customer's SMS reply (the backend's SMS webhook) or entered on a call. */
     recordCsat = (id: string, score: number, comment?: string) => this.call<Ticket>("post", `/tickets/${id}/csat`, { score, comment });
+
+    // Calls through the phone provider (docs/CONTACT_CENTRE_TELEPHONY_SPEC.md, section 6)
+    me = () => this.call<AgentMe>("get", "/agents/me");
+    setDevice = (d: AgentDevice) => this.call<AgentMe>("put", "/agents/me/device", d);
+    telephonyToken = () => this.call<TelephonyToken>("post", "/telephony/token", {});
+    /** The server picks the number from the task or ticket; the app never sends one (except supervisors from a lookup). */
+    callOut = (b: { taskId?: string; ticketId?: string; phone?: string; parcelId?: string | null; useAltPhone?: boolean }) => this.call<Call>("post", "/calls/outbound", b);
+    hangup = (id: string) => this.call<Call>("post", `/calls/${id}/hangup`, {});
+    hold = (id: string, on: boolean) => this.call<Call>("post", `/calls/${id}/hold`, { on });
+    decline = (id: string) => this.call<Call>("post", `/calls/${id}/decline`, {});
+    stopRecording = (id: string) => this.call<Call>("post", `/calls/${id}/recording`, { action: "STOP" });
+    sendDigits = (id: string, digits: string) => this.call<Call>("post", `/calls/${id}/digits`, { digits });
+    calls = (p: { agentId?: string; officeId?: string; direction?: CallDirection; status?: CallStatus; from?: number; to?: number; phone?: string; page?: number } = {}) =>
+        this.call<Call[]>("get", "/calls", undefined, p);
+    callById = (id: string) => this.call<Call>("get", `/calls/${id}`);
+    liveCalls = (p: { officeId?: string } = {}) => this.call<LiveCalls>("get", "/calls/live", undefined, p);
+    callStats = (p: { officeId?: string; from: number; to: number }) => this.call<CallStats>("get", "/calls/stats", undefined, p);
+    phoneLines = () => this.call<PhoneLine[]>("get", "/phone-lines");
+    savePhoneLine = (l: PhoneLine) => this.call<PhoneLine>("put", `/phone-lines/${l.id}`, l);
+    /**
+     * A recording or voicemail as audio, fetched with the Bearer token. Play it from URL.createObjectURL(blob):
+     * never put the token in a URL.
+     */
+    recording = async (callId: string, kind: "recording" | "voicemail" = "recording"): Promise<Result<Blob>> => {
+        try {
+            const r = await this.c.get(`/calls/${callId}/${kind}`, { responseType: "blob" });
+            return { success: true, data: r.data as Blob };
+        } catch (e: any) {
+            // Errors come back as a blob too: read the message out of it.
+            const d = e?.response?.data;
+            if (typeof Blob !== "undefined" && d instanceof Blob) {
+                try { e.response.data = JSON.parse(await d.text()); } catch { e.response.data = {}; }
+            }
+            return failure(e);
+        }
+    };
 
     // Agents and supervision
     agents = (p: { officeId?: string } = {}) => this.call<AgentRow[]>("get", "/agents", undefined, p);

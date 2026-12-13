@@ -5,6 +5,7 @@ import contactService from "../../services/contactService";
 import { TICKET_PRIORITY_LABEL, settingsProblems, type CcSettings, type TicketPriority } from "../../utils/ccRules";
 import { Btn, Card, Check, Field, Input, TextArea, useSubmit } from "../Fleet/fleetUi";
 import { useCc } from "./CcHub";
+import { telephonyOf } from "../../utils/ccCalls";
 
 export const CcRules = () => {
     const { settings, reloadSettings, isAdmin } = useCc();
@@ -42,6 +43,7 @@ export const CcRules = () => {
                         <Field label="Recording notice" hint="Read at the start of recorded calls once a phone provider records them. Get legal advice under the Data Protection Act, 2012 (Act 843)."><TextArea disabled={ro} rows={2} value={s.recordingNotice} onChange={(x) => set({ recordingNotice: x.target.value })} /></Field>
                     </div>
                 </Card>
+                {s.telephonyEnabled != null && <PhoneRules s={s} set={set} ro={ro} e={e} />}
                 <Card title="Complaint deadlines">
                     <table className="min-w-full text-sm">
                         <thead><tr className="border-b bg-gray-50 text-left text-xs uppercase text-[#6b7280]"><th className="px-4 py-2">Priority</th><th className="px-4 py-2">First response (minutes)</th><th className="px-4 py-2">Resolve within (hours)</th></tr></thead>
@@ -67,5 +69,41 @@ export const CcRules = () => {
                 </div>
             )}
         </div>
+    );
+};
+
+/** Calls through the phone provider (telephony spec 8.2). Recording stays off until the client has legal advice. */
+const PhoneRules = ({ s, set, ro, e }: { s: CcSettings; set: (p: Partial<CcSettings>) => void; ro: boolean; e: Record<string, string> }) => {
+    const t = telephonyOf(s);
+    const n = (v: string) => (v === "" ? null : Number(v));
+    const sec = (k: "ringTimeoutSeconds" | "offerSeconds" | "maxWaitSeconds" | "wrapUpSeconds", label: string, hint?: string) => (
+        <Field label={label} hint={hint} error={e[k]}><Input disabled={ro} type="number" min={0} value={t[k]} onChange={(x) => set({ [k]: n(x.target.value) ?? undefined })} /></Field>
+    );
+    return (
+        <Card title="Phone system">
+            <div className="space-y-3 px-4 py-3">
+                {ro ? <p className="text-sm">{t.telephonyEnabled ? "Calls go through the phone system." : "Agents call from their own phones."}</p>
+                    : <Check checked={t.telephonyEnabled} onChange={(v) => set({ telephonyEnabled: v })}>Calls go through the phone system (agents press Call in the app)</Check>}
+                <div className="grid grid-cols-2 gap-3">
+                    {sec("ringTimeoutSeconds", "Ring a customer for (seconds)")}
+                    {sec("offerSeconds", "Ring an agent for (seconds)", "Then the next agent is tried.")}
+                    {sec("maxWaitSeconds", "Longest wait in the queue (seconds)", "Then a callback is queued.")}
+                    {sec("wrapUpSeconds", "Remind to save the outcome after (seconds)")}
+                </div>
+                {ro ? <p className="text-sm">{t.inboundAnyStation ? "Incoming calls can go to agents at any station." : "Incoming calls go to the station's own agents."}</p>
+                    : <Check checked={t.inboundAnyStation} onChange={(v) => set({ inboundAnyStation: v })}>Incoming calls can go to agents at any station</Check>}
+                {ro ? <p className="text-sm">{t.allowInternational ? "Numbers outside Ghana can be called." : "Only Ghana numbers can be called."}</p>
+                    : <Check checked={t.allowInternational} onChange={(v) => set({ allowInternational: v })}>Allow calls to numbers outside Ghana</Check>}
+                <Field label="Daily call budget (GHS)" hint="New calls stop when it's reached, and admins are told. Empty: no cap." error={e.dailySpendCap}>
+                    <Input disabled={ro} type="number" min={0} value={t.dailySpendCap ?? ""} onChange={(x) => set({ dailySpendCap: n(x.target.value) })} />
+                </Field>
+                <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+                    {ro ? <p>{t.recordingEnabled ? `Calls are recorded and kept ${t.recordingRetentionDays} days.` : "Calls aren't recorded."}</p>
+                        : <Check checked={t.recordingEnabled} onChange={(v) => set({ recordingEnabled: v })}>Record calls</Check>}
+                    <p className="mt-1 text-xs">Only switch this on after Ghanaian legal advice under the Data Protection Act, 2012 (Act 843). Note the date and the adviser in the recording notice above.</p>
+                    {t.recordingEnabled && <Field label="Keep recordings for (days)" error={e.recordingRetentionDays} className="mt-2"><Input disabled={ro} type="number" min={7} max={365} value={t.recordingRetentionDays} onChange={(x) => set({ recordingRetentionDays: n(x.target.value) ?? undefined })} /></Field>}
+                </div>
+            </div>
+        </Card>
     );
 };

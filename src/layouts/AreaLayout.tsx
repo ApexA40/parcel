@@ -10,6 +10,7 @@ import { UpdateNotificationPopup } from "../components/UpdateNotificationPopup";
 import { CompanyName } from "../components/BrandMark";
 import { useStation } from "../contexts/StationContext";
 import { useBranding } from "../contexts/BrandingContext";
+import { confirmLogout } from "../utils/unsavedGuard";
 
 export interface AreaSection { key: string; label: string; icon: LucideIcon; group: string }
 
@@ -75,7 +76,7 @@ export const AreaLayout: React.FC<{
                     <Link to={home} className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-100 dark:text-gray-300">
                         <span className="rounded-lg bg-gray-100 p-1.5 dark:bg-gray-800"><ArrowLeft size={18} /></span>{homeLabel}
                     </Link>
-                    <button onClick={() => { if (window.confirm("Log out?")) { logout(); window.location.href = "/login"; } }}
+                    <button onClick={() => { if (window.confirm("Log out?") && confirmLogout()) { logout(); window.location.href = "/login"; } }}
                         className="flex w-full items-center gap-3 rounded-lg bg-red-50 px-3 py-2.5 text-sm font-semibold text-red-600 hover:bg-red-100">
                         <span className="rounded-lg bg-red-100 p-1.5"><LogOut size={18} /></span>Logout
                     </button>

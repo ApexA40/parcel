@@ -11,6 +11,7 @@
     "build": "vite build",
     "build:test": "vite build --mode staging",
     "test": "vitest run",
+    "e2e": "playwright test",
     "android:sync": "vite build && cap sync android",
     "android:sync:test": "vite build --mode staging && cap sync android",
     "android:apk": "npm run android:sync && cd android && ./gradlew assembleDebug",
@@ -51,6 +52,7 @@
   },
   "devDependencies": {
     "@capacitor/cli": "8.6.3",
+    "@playwright/test": "^1.66.0",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.7",

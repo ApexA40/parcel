@@ -67,7 +67,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return (
         <ToastContext.Provider value={{ showToast }}>
             {children}
-            <div className="fixed top-4 right-4 z-[9999] flex flex-col gap-2 max-w-md w-full sm:w-auto">
+            <div role="status" aria-live="polite" className="fixed top-4 right-4 z-[9999] flex flex-col gap-2 max-w-md w-full sm:w-auto">
                 {toasts.map((toast) => (
                     <Card
                         key={toast.id}
@@ -82,6 +82,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                             </div>
                             <button
                                 onClick={() => removeToast(toast.id)}
+                                aria-label="Dismiss"
                                 className="flex-shrink-0 text-neutral-400 hover:text-neutral-600 transition-colors"
                             >
                                 <X className="w-4 h-4" />

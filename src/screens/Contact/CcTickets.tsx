@@ -4,7 +4,7 @@
  */
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { ArrowUpRight, Plus, RotateCcw, Star } from "lucide-react";
+import { ArrowUpRight, Phone, Plus, RotateCcw, Star } from "lucide-react";
 import { useToast } from "../../components/ui/toast";
 import contactService from "../../services/contactService";
 import {
@@ -15,6 +15,8 @@ import {
 import { Btn, Card, Check, Empty, ErrorNote, Field, Input, Loading, Modal, Pill, Select, Table, TextArea, dayTime, money, useLoad, useSubmit } from "../Fleet/fleetUi";
 import { useCc } from "./CcHub";
 import { MessageComposer, PriorityPill, SlaPill, TicketStatusPill } from "./ccUi";
+import { CallControls } from "./ccPhone";
+import { isLive } from "../../utils/ccCalls";
 
 const CATS = Object.keys(TICKET_CATEGORY_LABEL) as TicketCategory[];
 const PRIOS = Object.keys(TICKET_PRIORITY_LABEL) as TicketPriority[];
@@ -121,7 +123,7 @@ const NewTicket = ({ onClose, onDone }: { onClose: () => void; onDone: (t: Ticke
 type Panel = "resolve" | "escalate" | "reopen" | "priority" | "csat" | null;
 
 export const TicketDrawer = ({ id, onClose }: { id: string; onClose: () => void }) => {
-    const { isSupervisor, agents, myName, me } = useCc();
+    const { isSupervisor, agents, myName, me, phone, settings } = useCc();
     const { showToast } = useToast();
     const { busy, errors, run } = useSubmit();
     const t = useLoad(() => contactService.ticket(id), [id]);
@@ -133,7 +135,13 @@ export const TicketDrawer = ({ id, onClose }: { id: string; onClose: () => void 
     const d = t.data;
     const act = async (fn: () => Promise<any>, ok: string) => { const r = await run(fn, showToast, ok); if (r) { setPanel(null); t.reload(); } return r; };
     const closed = d && ["RESOLVED", "CLOSED"].includes(d.status);
-    const myId = me?.agentId;
+    const myId = phone.me?.agentId ?? me?.agentId;
+    /** A call about this ticket through the phone provider (not one from a queue item). */
+    const pc = phone.call && phone.call.ticketId === id && !phone.call.taskId ? phone.call : null;
+    const pcEnded = !!pc && !isLive(pc);
+    // When the call ends, the note records it: "I spoke to the customer" if they answered.
+    useEffect(() => { if (pcEnded) { setContacted(!!pc?.answeredAt); setInternal(!pc?.answeredAt); } }, [pcEnded]); // eslint-disable-line react-hooks/exhaustive-deps
+    const [calling, setCalling] = useState(false);
 
     return (
         <Modal wide onClose={onClose} title={d ? <span className="flex flex-wrap items-center gap-2"><span className="font-mono">{d.ref}</span><PriorityPill p={d.priority} /><TicketStatusPill s={d.status} /><SlaPill t={d} /></span> : "Complaint"}
@@ -182,7 +190,15 @@ export const TicketDrawer = ({ id, onClose }: { id: string; onClose: () => void 
                         {d.status === "RESOLVED" && <Btn small kind="outline" onClick={() => setPanel("reopen")}><RotateCcw className="h-4 w-4" />Reopen</Btn>}
                         {closed && !d.csat && <Btn small kind="outline" onClick={() => setPanel("csat")}><Star className="h-4 w-4" />Record satisfaction</Btn>}
                         <Btn small kind="ghost" onClick={() => setShowMsg(!showMsg)}>{showMsg ? "Hide message" : "Message the customer"}</Btn>
+                        {!pc && (phone.enabled && !phone.fallback ? (
+                            <Btn small kind="outline" disabled={calling || !!phone.call} onClick={async () => { setCalling(true); await phone.startCall({ ticketId: d.id }); setCalling(false); }}><Phone className="h-4 w-4" />Call {d.phone}</Btn>
+                        ) : (
+                            <a href={`tel:${d.phone}`} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-600 px-3 text-xs font-medium text-emerald-700 hover:bg-emerald-50"><Phone className="h-4 w-4" />Call {d.phone}</a>
+                        ))}
                     </div>
+                    {phone.enabled && phone.fallback && !pc && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">{phone.fallback}</p>}
+                    {pc && <div className="overflow-hidden rounded-lg border"><CallControls phone={phone} call={pc} recordingOn={!!settings.recordingEnabled} /></div>}
+                    {pcEnded && <p className="text-sm text-[#4b5563]">The call has ended. Add a note below to save what happened; it's linked to the call.</p>}
 
                     {panel === "resolve" && <ResolvePanel t={d} contacted={!!d.firstResponseAt || d.interactions.length > 0} isSupervisor={isSupervisor} busy={busy} errors={errors}
                         onCancel={() => setPanel(null)} onSave={(r) => act(() => contactService.resolve(d.id, r), "Resolved")} />}
@@ -204,7 +220,7 @@ export const TicketDrawer = ({ id, onClose }: { id: string; onClose: () => void 
                             <div className="flex flex-wrap items-center gap-4">
                                 <Check checked={contacted} onChange={(v) => { setContacted(v); if (v) setInternal(false); }}>I spoke to the customer</Check>
                                 {!contacted && <Check checked={internal} onChange={setInternal}>Internal (not for the customer)</Check>}
-                                <Btn small className="ml-auto" disabled={busy || !note.trim()} onClick={async () => { if (await act(() => contactService.addNote(d.id, note.trim(), internal, contacted), contacted ? "Call logged" : "Note added")) { setNote(""); setContacted(false); } }}>Add</Btn>
+                                <Btn small className="ml-auto" disabled={busy || !note.trim() || (!!pc && !pcEnded)} onClick={async () => { if (await act(() => contactService.addNote(d.id, note.trim(), internal, contacted, pcEnded ? pc!.id : null), contacted ? "Call logged" : "Note added")) { setNote(""); setContacted(false); if (pcEnded) phone.refresh(); } }}>Add</Btn>
                             </div>
                             {errors.text && <p className="text-xs text-red-600">{errors.text}</p>}
                         </div>

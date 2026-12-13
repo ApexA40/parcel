@@ -7,11 +7,12 @@ import { Btn, Card, Empty, ErrorNote, Loading, Pill, Stat, Table, time, useLoad,
 import { pct } from "../People/peopleUi";
 import { useCc } from "./CcHub";
 import { Bar, KIND_TONE, secs } from "./ccUi";
+import { CcBoardCalls } from "./CcBoardCalls";
 
 const AGENT_TONE: Record<AgentStatus, Tone> = { AVAILABLE: "green", ON_CALL: "blue", WRAP_UP: "amber", BREAK: "orange", OFFLINE: "gray" };
 
 export const CcBoard = () => {
-    const { officeId, go } = useCc();
+    const { officeId, go, phone, isSupervisor } = useCc();
     const b = useLoad(() => contactService.board({ officeId }), [officeId]);
     useEffect(() => { const t = setInterval(() => b.reload(), 30_000); return () => clearInterval(t); }, [b.reload]);
     if (b.loading && !b.data) return <Loading />;
@@ -29,6 +30,7 @@ export const CcBoard = () => {
             {d.alerts.length > 0 && (
                 <div className="space-y-1">{d.alerts.map((a) => <p key={a} className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"><AlertTriangle className="h-4 w-4 shrink-0" />{a}</p>)}</div>
             )}
+            {phone.enabled && isSupervisor && <CcBoardCalls />}
             <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
                 <Stat label="Ready to call" value={ready} hint={`${open} open in the queue`} />
                 <Stat label="Agents available" value={`${avail} / ${d.agents.length}`} tone={avail ? undefined : "red"} />

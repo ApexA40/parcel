@@ -1,9 +1,13 @@
 /**
  * One call in progress: who and why, the parcel, the customer's history, the script, a message composer
  * and the outcome form. Works for a queue item and for an inbound call.
+ *
+ * With calls through the phone provider, the agent presses Call and the server's call record drives what's shown:
+ * state, timer and the outcome pre-chosen from the provider's result. When the provider is down (or switched
+ * off), the tel: links come back and the outcome is saved without a callId, as before.
  */
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, CheckCircle2, Clock, MessageSquare, Phone, PhoneCall, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock, MessageSquare, Phone, PhoneCall, RotateCcw, X } from "lucide-react";
 import { useToast } from "../../components/ui/toast";
 import contactService, { type AttemptResult, type Customer360, type ParcelSummary, type QueueItem } from "../../services/contactService";
 import {
@@ -13,6 +17,10 @@ import {
 import { Btn, Card, Empty, ErrorNote, Field, Input, Loading, Pill, Select, TextArea, dayTime, money, toDateInput, useLoad, useSubmit } from "../Fleet/fleetUi";
 import { useCc } from "./CcHub";
 import { KindPill, MessageComposer, TicketStatusPill, secs } from "./ccUi";
+import { useDraft } from "./ccDraft";
+import { useShortcuts } from "./ccKeys";
+import { AudioPlayer, CallControls } from "./ccPhone";
+import { CALL_STATUS_LABEL, isLive, suggestedOutcome, type Call } from "../../utils/ccCalls";
 
 export interface CallContext {
     kind: TaskKind | "INBOUND";
@@ -20,7 +28,13 @@ export interface CallContext {
     customerName: string;
     parcelId?: string | null;
     task?: QueueItem | null;
+    /** The task, when the panel was rebuilt from the server's call record (after a refresh). */
+    taskId?: string | null;
+    /** The provider call this panel is about, when there is one. */
+    callId?: string | null;
 }
+
+export const callKey = (c: CallContext) => c.task?.id ?? c.taskId ?? c.phone;
 
 const useTicker = (on: boolean) => {
     const [now, setNow] = useState(Date.now());
@@ -33,17 +47,30 @@ const useTicker = (on: boolean) => {
 };
 
 export const CallPanel = ({ ctx, onFinished, onClose }: { ctx: CallContext; onFinished: (r: AttemptResult) => void; onClose: () => void }) => {
-    const { settings, myName } = useCc();
+    const { settings, myName, drafts, phone, isSupervisor } = useCc();
     const t = ctx.task;
-    const [dialled, setDialled] = useState<string | null>(null);
+    const taskId = t?.id ?? ctx.taskId ?? null;
+    const draft = `${drafts}${callKey(ctx)}:`;
+    /** The provider call for this panel, if any. */
+    const pc = phone.call && ((taskId && phone.call.taskId === taskId) || phone.call.id === ctx.callId) ? phone.call : null;
+    const viaProvider = phone.enabled && !phone.fallback;
+    const canCallOut = !!taskId || isSupervisor;
+    const [calling, setCalling] = useState(false);
+    const callOut = async (useAltPhone = false) => {
+        setCalling(true);
+        const c = await phone.startCall(taskId ? { taskId, useAltPhone } : { phone: ctx.phone, parcelId: ctx.parcelId ?? null } as never);
+        setCalling(false);
+        if (c) setDialled(useAltPhone && t?.altPhone ? t.altPhone : ctx.phone);
+    };
+    const [dialled, setDialled] = useDraft<string | null>(`${draft}dialled`, null);
     /** Inbound calls are already in progress when the panel opens. */
-    const [startedAt, setStartedAt] = useState<number | null>(ctx.kind === "INBOUND" ? Date.now() : null);
-    const [tab, setTab] = useState<"parcel" | "customer" | "script" | "message">("parcel");
-    const [parcelId, setParcelId] = useState<string | null>(ctx.parcelId ?? null);
-    const now = useTicker(startedAt != null);
+    const [startedAt, setStartedAt] = useDraft<number | null>(`${draft}startedAt`, ctx.kind === "INBOUND" ? Date.now() : null);
+    const [tab, setTab] = useDraft<"parcel" | "customer" | "script" | "message">(`${draft}tab`, "parcel");
+    const [parcelId, setParcelId] = useDraft<string | null>(`${draft}parcelId`, ctx.parcelId ?? null);
+    const now = useTicker(startedAt != null && !pc);
     const cust = useLoad(() => contactService.customer(ctx.phone), [ctx.phone]);
     const parcel = cust.data?.parcels.find((p) => p.parcelId === parcelId) ?? null;
-    useEffect(() => { if (!parcelId && cust.data?.parcels[0]) setParcelId(cust.data.parcels[0].parcelId); }, [cust.data, parcelId]);
+    useEffect(() => { if (!parcelId && cust.data?.parcels[0]) setParcelId(cust.data.parcels[0].parcelId); }, [cust.data, parcelId, setParcelId]);
 
     const dial = (n: string) => { setDialled(n); if (!startedAt) setStartedAt(Date.now()); };
     const quiet = !withinCallingHours(Date.now(), settings.callingHours);
@@ -62,6 +89,18 @@ export const CallPanel = ({ ctx, onFinished, onClose }: { ctx: CallContext; onFi
                     {ctx.kind !== "INBOUND" && <p className="mt-1 text-xs text-[#6b7280]">{TASK_KIND_HINT[ctx.kind]}</p>}
                 </div>
                 <div className="flex flex-col items-end gap-2">
+                    {viaProvider && (canCallOut || pc) ? (
+                        <div className="flex flex-wrap justify-end gap-2">
+                            {!pc && (
+                                <>
+                                    <Btn onClick={() => callOut(false)} disabled={calling || !!phone.call} className="!bg-emerald-600 hover:!bg-emerald-700"><Phone className="h-4 w-4" />Call {ctx.phone}</Btn>
+                                    {t?.altPhone && <Btn kind="outline" onClick={() => callOut(true)} disabled={calling || !!phone.call}><Phone className="h-4 w-4" />Call alternative number</Btn>}
+                                </>
+                            )}
+                            <button onClick={onClose} aria-label="Close" className="rounded-lg p-2 text-gray-500 hover:bg-gray-100"><X className="h-5 w-5" /></button>
+                        </div>
+                    ) : (
+                    <>
                     <div className="flex flex-wrap justify-end gap-2">
                         <a href={`tel:${ctx.phone}`} onClick={() => dial(ctx.phone)} className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-sm font-medium text-white hover:bg-emerald-700">
                             <Phone className="h-4 w-4" />{ctx.phone}
@@ -74,29 +113,41 @@ export const CallPanel = ({ ctx, onFinished, onClose }: { ctx: CallContext; onFi
                         <button onClick={onClose} aria-label="Close" className="rounded-lg p-2 text-gray-500 hover:bg-gray-100"><X className="h-5 w-5" /></button>
                     </div>
                     {startedAt ? (
-                        <span className="inline-flex items-center gap-1 text-sm font-medium tabular-nums text-emerald-700"><Clock className="h-4 w-4" />{secs(Math.round((now - startedAt) / 1000))}</span>
+                        <span role="timer" aria-label="Call time" aria-live="off" className="inline-flex items-center gap-1 text-sm font-medium tabular-nums text-emerald-700"><Clock className="h-4 w-4" />{secs(Math.round((now - startedAt) / 1000))}</span>
                     ) : (
                         <button onClick={() => setStartedAt(Date.now())} className="text-xs text-[#ea690c] underline">Calling from another phone? Start the timer</button>
                     )}
+                    </>
+                    )}
                 </div>
             </div>
+            {phone.enabled && phone.fallback && !pc && (
+                <div className="flex flex-wrap items-center gap-2 border-b bg-amber-50 px-4 py-2 text-sm text-amber-800">
+                    <AlertTriangle className="h-4 w-4 shrink-0" /><span className="min-w-0 flex-1">{phone.fallback}</span>
+                    <Btn small kind="outline" onClick={phone.clearFallback}><RotateCcw className="h-4 w-4" />Try the system again</Btn>
+                </div>
+            )}
+            {pc && <CallControls phone={phone} call={pc} recordingOn={!!settings.recordingEnabled} />}
+            {t?.hasVoicemail && t.callId && (
+                <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2 text-sm"><span className="text-[#4b5563]">The customer left a voicemail.</span><AudioPlayer callId={t.callId} kind="voicemail" /></div>
+            )}
             {quiet && ctx.kind !== "INBOUND" && (
                 <p className="flex items-center gap-2 border-b bg-amber-50 px-4 py-2 text-sm text-amber-800"><AlertTriangle className="h-4 w-4" />Outside calling hours ({settings.callingHours.start}–{settings.callingHours.end}). Only call if the customer asked for this time.</p>
             )}
-            {startedAt && settings.recordingNotice && <p className="border-b bg-sky-50 px-4 py-1.5 text-xs text-sky-800">Say: “{settings.recordingNotice}” (only when calls are recorded)</p>}
+            {startedAt && !pc && settings.recordingNotice && <p className="border-b bg-sky-50 px-4 py-1.5 text-xs text-sky-800">Say: “{settings.recordingNotice}” (only when calls are recorded)</p>}
 
             <div className="grid gap-0 lg:grid-cols-5 [&>*]:min-w-0">
                 <div className="border-b lg:col-span-3 lg:border-b-0 lg:border-r">
                     <div className="flex gap-1 overflow-x-auto border-b px-3 pt-2 text-sm">
                         {([["parcel", "Parcel"], ["customer", "Customer"], ["script", "Script"], ["message", "Message"]] as const).map(([k, l]) => (
-                            <button key={k} onClick={() => setTab(k)} className={`whitespace-nowrap border-b-2 px-3 py-2 font-medium ${tab === k ? "border-[#ea690c] text-[#ea690c]" : "border-transparent text-[#6b7280] hover:text-neutral-800"}`}>{l}</button>
+                            <button key={k} onClick={() => setTab(k)} aria-pressed={tab === k} className={`whitespace-nowrap border-b-2 px-3 py-2 font-medium ${tab === k ? "border-[#ea690c] text-[#ea690c]" : "border-transparent text-[#6b7280] hover:text-neutral-800"}`}>{l}</button>
                         ))}
                     </div>
                     <div className="p-4">
                         {cust.loading && !cust.data ? <Loading /> : cust.error ? <ErrorNote message={cust.error} onRetry={cust.reload} /> : (
                             <>
                                 {tab === "parcel" && <ParcelTab c={cust.data!} parcel={parcel} onPick={setParcelId} />}
-                                {tab === "customer" && <CustomerTab c={cust.data!} />}
+                                {tab === "customer" && <CustomerTab c={cust.data!} showCalls={phone.enabled} />}
                                 {tab === "script" && <ScriptTab kind={ctx.kind} />}
                                 {tab === "message" && <MessageComposer phone={dialled ?? ctx.phone} parcel={parcel} taskId={t?.id} agentName={myName} suggest={t ? [t.kind] : undefined} onSent={cust.reload} />}
                             </>
@@ -104,7 +155,7 @@ export const CallPanel = ({ ctx, onFinished, onClose }: { ctx: CallContext; onFi
                     </div>
                 </div>
                 <div className="lg:col-span-2">
-                    <OutcomeForm ctx={ctx} parcel={parcel} startedAt={startedAt} dialled={dialled} onFinished={onFinished} />
+                    <OutcomeForm draft={draft} call={pc} taskId={taskId} ctx={ctx} parcel={parcel} startedAt={startedAt} dialled={dialled} onFinished={onFinished} />
                 </div>
             </div>
         </Card>
@@ -156,8 +207,9 @@ const ParcelTab = ({ c, parcel, onPick }: { c: Customer360; parcel: ParcelSummar
     );
 };
 
-const CustomerTab = ({ c }: { c: Customer360 }) => (
+const CustomerTab = ({ c, showCalls }: { c: Customer360; showCalls: boolean }) => (
     <div className="space-y-4">
+        {showCalls && <CallsWith phone={c.phone} />}
         {c.flags.length > 0 && <div className="space-y-1">{c.flags.map((f) => <p key={f} className="flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-1.5 text-sm text-amber-800"><AlertTriangle className="h-4 w-4" />{f}</p>)}</div>}
         <div>
             <h4 className="mb-1 text-xs font-semibold uppercase text-[#6b7280]">Parcels ({c.parcels.length})</h4>
@@ -211,14 +263,37 @@ const ScriptTab = ({ kind }: { kind: TaskKind | "INBOUND" }) => {
 
 const DATE_FIELDS: DispositionField[] = ["deliveryDate", "collectBy"];
 
-const OutcomeForm = ({ ctx, parcel, startedAt, dialled, onFinished }: { ctx: CallContext; parcel: ParcelSummary | null; startedAt: number | null; dialled: string | null; onFinished: (r: AttemptResult) => void }) => {
+/** Every call with this number (telephony spec 6.2). */
+const CallsWith = ({ phone }: { phone: string }) => {
+    const list = useLoad(() => contactService.calls({ phone }), [phone]);
+    const calls = (list.data ?? []).slice(0, 8);
+    return (
+        <div>
+            <h4 className="mb-1 text-xs font-semibold uppercase text-[#6b7280]">Calls ({list.data?.length ?? "…"})</h4>
+            {!calls.length ? <p className="text-sm text-[#6b7280]">{list.loading ? "Loading…" : "No calls through the system yet."}</p> : (
+                <ul className="space-y-1.5 text-sm">
+                    {calls.map((x: Call) => (
+                        <li key={x.id} className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs text-[#6b7280]">{dayTime(x.createdAt)}</span>
+                            <span>{x.direction === "INBOUND" ? "In" : "Out"} · {CALL_STATUS_LABEL[x.status]}{x.talkSeconds ? ` · ${secs(x.talkSeconds)}` : ""}</span>
+                            {x.agentName && <span className="text-xs text-[#6b7280]">{x.agentName}</span>}
+                            {x.voicemailKey && <Pill tone="blue">Voicemail</Pill>}
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </div>
+    );
+};
+
+const OutcomeForm = ({ draft, call, taskId, ctx, parcel, startedAt, dialled, onFinished }: { draft: string; call: Call | null; taskId: string | null; ctx: CallContext; parcel: ParcelSummary | null; startedAt: number | null; dialled: string | null; onFinished: (r: AttemptResult) => void }) => {
     const { settings } = useCc();
     const { showToast } = useToast();
     const { busy, errors: serverErrors, run } = useSubmit();
-    const [code, setCode] = useState<DispositionCode | undefined>();
-    const [fields, setFields] = useState<Partial<Record<DispositionField, string>>>({});
-    const [notes, setNotes] = useState("");
-    const [category, setCategory] = useState<TicketCategory | undefined>();
+    const [code, setCode] = useDraft<DispositionCode | undefined>(`${draft}code`, undefined);
+    const [fields, setFields] = useDraft<Partial<Record<DispositionField, string>>>(`${draft}fields`, {});
+    const [notes, setNotes] = useDraft(`${draft}notes`, "");
+    const [category, setCategory] = useDraft<TicketCategory | undefined>(`${draft}category`, undefined);
     const [tried, setTried] = useState(false);
     const options = useMemo(() => dispositionsFor(ctx.kind), [ctx.kind]);
     const def = code ? dispositionDef(code) : null;
@@ -236,14 +311,23 @@ const OutcomeForm = ({ ctx, parcel, startedAt, dialled, onFinished }: { ctx: Cal
         if (c === "NOT_RECEIVED") setCategory("NOT_RECEIVED");
     };
 
+    // When a provider call ends unanswered, pre-choose the outcome from its result (the agent can change it).
+    const suggested = call && !isLive(call) ? suggestedOutcome(call) : undefined;
+    useEffect(() => { if (suggested && !code) choose(suggested); }, [suggested]); // eslint-disable-line react-hooks/exhaustive-deps
+    const onCall = !!call && isLive(call);
+
     const save = async () => {
         setTried(true);
-        if (Object.keys(problems).length) return;
+        if (onCall || Object.keys(problems).length) return;
         const end = Date.now();
-        const base = { startedAt: startedAt ?? end, endedAt: end, disposition: code!, fields, notes: notes.trim() || undefined, complaintCategory: category };
+        // Provider calls: the server takes the times from the call; send them anyway for older servers.
+        const base = {
+            startedAt: call ? call.answeredAt ?? call.createdAt : startedAt ?? end, endedAt: call?.endedAt ?? end,
+            disposition: code!, fields, notes: notes.trim() || undefined, complaintCategory: category, callId: call?.id ?? null,
+        };
         const r = await run(
-            () => ctx.task
-                ? contactService.attempt(ctx.task.id, { ...base, phoneUsed: dialled ?? ctx.phone })
+            () => taskId
+                ? contactService.attempt(taskId, { ...base, phoneUsed: dialled ?? ctx.phone })
                 : contactService.logInbound({ ...base, phone: ctx.phone, customerName: ctx.customerName, parcelId: parcel?.parcelId ?? ctx.parcelId ?? null }),
             showToast, "Outcome saved",
         );
@@ -252,20 +336,34 @@ const OutcomeForm = ({ ctx, parcel, startedAt, dialled, onFinished }: { ctx: Cal
 
     const reached = options.filter((o) => o.reached);
     const missed = options.filter((o) => !o.reached);
-    const btn = (o: (typeof DISPOSITIONS)[number]) => (
-        <button key={o.code} onClick={() => choose(o.code)} aria-pressed={code === o.code}
-            className={`rounded-lg border px-2.5 py-1.5 text-left text-xs font-medium ${code === o.code ? "border-[#ea690c] bg-orange-50 text-[#c2570a]" : "border-[#e5e7eb] bg-white text-neutral-700 hover:border-gray-300"}`}>{o.label}</button>
-    );
+    /** Number keys follow the order on screen. */
+    const numbered = [...missed, ...reached].slice(0, 9);
+    useShortcuts((e, plain) => {
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { if (code && !busy) save(); return true; }
+        const o = plain ? numbered[Number(e.key) - 1] : undefined;
+        if (o) { choose(o.code); return true; }
+        return false;
+    });
+    const btn = (o: (typeof DISPOSITIONS)[number]) => {
+        const key = numbered.indexOf(o) + 1;
+        return (
+            <button key={o.code} onClick={() => choose(o.code)} aria-pressed={code === o.code} aria-keyshortcuts={key ? String(key) : undefined}
+                className={`rounded-lg border px-2.5 py-1.5 text-left text-xs font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#ea690c] ${code === o.code ? "border-[#ea690c] bg-orange-50 text-[#c2570a]" : "border-[#e5e7eb] bg-white text-neutral-700 hover:border-gray-300"}`}>
+                {key > 0 && <span aria-hidden="true" className="mr-1.5 hidden font-mono text-[10px] text-[#9ca3af] sm:inline">{key}</span>}{o.label}
+            </button>
+        );
+    };
 
     return (
         <div className="space-y-3 p-4">
             <h3 className="text-sm font-semibold text-neutral-900">Outcome</h3>
-            {!startedAt && <p className="text-xs text-[#6b7280]">Tap the number to call. The timer starts when you dial.</p>}
-            <div>
+            {!startedAt && !call && <p className="text-xs text-[#6b7280]">Tap the number to call. The timer starts when you dial.</p>}
+            {suggested && code === suggested && <p className="text-xs text-[#6b7280]">Chosen from the call result. Change it if that's wrong.</p>}
+            <div role="group" aria-label="Not reached">
                 <p className="mb-1 text-xs font-semibold uppercase text-[#6b7280]">Not reached</p>
                 <div className="flex flex-wrap gap-1.5">{missed.map(btn)}</div>
             </div>
-            <div>
+            <div role="group" aria-label="Spoke to them">
                 <p className="mb-1 text-xs font-semibold uppercase text-[#6b7280]">Spoke to them</p>
                 <div className="flex flex-wrap gap-1.5">{reached.map(btn)}</div>
             </div>
@@ -292,7 +390,8 @@ const OutcomeForm = ({ ctx, parcel, startedAt, dialled, onFinished }: { ctx: Cal
                 </div>
             )}
             <Field label="Notes (optional)"><TextArea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Anything the next person should know" /></Field>
-            <Btn onClick={save} disabled={busy || !code} className="w-full">Save outcome</Btn>
+            <Btn onClick={save} disabled={busy || !code || onCall} className="w-full">Save outcome</Btn>
+            {onCall && <p className="text-center text-xs text-[#6b7280]">Save the outcome once the call has ended.</p>}
         </div>
     );
 };
