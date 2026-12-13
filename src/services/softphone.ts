@@ -41,7 +41,8 @@ export class SoftphoneError extends Error {
 export interface Softphone {
     ready(): Promise<void>;
     connect(callId: string): Promise<void>;
-    accept(callId: string): void;
+    /** Waits for the kit to finish starting, so an Answer pressed straight after the page loads isn't lost. */
+    accept(callId: string): Promise<void>;
     reject(callId: string): void;
     hangup(): void;
     mute(on: boolean): void;
@@ -92,7 +93,7 @@ export const createSoftphone = (getToken: () => ReturnType<typeof contactService
     return {
         ready,
         connect: async (callId) => { await ready(); await need().connect(callId); },
-        accept: (callId) => need().accept(callId),
+        accept: async (callId) => { await ready(); need().accept(callId); },
         reject: (callId) => adapter?.reject(callId),
         hangup: () => adapter?.hangup(),
         mute: (on) => adapter?.mute(on),

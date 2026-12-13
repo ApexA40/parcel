@@ -50,7 +50,7 @@ export interface Phone {
     mute: (on: boolean) => void;
     digits: (d: string) => void;
     stopRecording: () => Promise<void>;
-    accept: () => void;
+    accept: () => Promise<void>;
     decline: () => Promise<void>;
     setDevice: (d: AgentDevice) => Promise<Record<string, string> | null>;
     setStatus: (s: AgentStatus) => Promise<boolean>;
@@ -213,13 +213,14 @@ export const usePhone = (o: { settings: Partial<TelephonySettings>; isAgent: boo
         mute: (on) => { sp.current?.mute(on); setMuted(on); },
         digits: (d) => { const c = callRef.current; if (!c) return; if (c.agentMode === "PHONE") contactService.sendDigits(c.id, d); else sp.current?.sendDigits(d); },
         stopRecording: () => withCall(contactService.stopRecording),
-        accept: () => {
+        accept: async () => {
             const c = incomingRef.current;
-            if (!c) return;
-            if (mode === "BROWSER") {
-                if (!sp.current) { toast.current("The calling kit isn't ready. Check the microphone, or take calls on your phone.", "error"); return; }
-                sp.current.accept(c.id);
-            }
+            if (!c || mode !== "BROWSER") return;
+            // The kit may still be starting (it loads when the page opens): wait for it rather than lose the click.
+            const kit = sp.current ?? (await ensureSoftphone());
+            if (!kit) { toast.current("The calling kit isn't ready. Check the microphone, or take calls on your phone.", "error"); return; }
+            try { await kit.accept(c.id); }
+            catch (e: any) { toast.current(e?.message ?? "The call couldn't be answered.", "error"); }
         },
         decline: async () => {
             const c = incomingRef.current;
