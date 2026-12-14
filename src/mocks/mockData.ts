@@ -117,7 +117,8 @@ export const SHELVES = OFFICES.flatMap((o) =>
 
 // ── Demo login accounts (any password works) ────────────────────
 // Roles use the backend's spelling (SUPERADMIN, CALLCENTER), as /api-user/login returns them.
-export const DEMO_ACCOUNTS: Record<string, { name: string; role: string; email: string }> = {
+/** `roles` lists extra roles for people who hold more than one (Ticketing Hub). */
+export const DEMO_ACCOUNTS: Record<string, { name: string; role: string; email: string; roles?: string[] }> = {
     "0200000001": { name: "Abena Owusu", role: "ADMIN", email: "admin@demo.parcelflow" },
     "0200000002": { name: "Kofi Mensah", role: "MANAGER", email: "manager@demo.parcelflow" },
     "0200000003": { name: "Akosua Boateng", role: "FRONTDESK", email: "frontdesk@demo.parcelflow" },
@@ -125,6 +126,13 @@ export const DEMO_ACCOUNTS: Record<string, { name: string; role: string; email: 
     "0200000005": { name: "Kwame Asante", role: "RIDER", email: "rider@demo.parcelflow" },
     "0200000006": { name: "Nana Osei", role: "SUPERADMIN", email: "super@demo.parcelflow" },
     "0200000007": { name: "Glow Beauty Shop", role: "VENDOR", email: "partner@demo.parcelflow" },
+    // Ticketing Hub staff of the sample bus company (0200000009 is kept for the "not activated" company).
+    "0200000010": { name: "Ama Serwaa", role: "STATION_MASTER", email: "stationmaster@demo.parcelflow" },
+    "0200000011": { name: "Yaw Boakye", role: "TICKET_OFFICER", email: "tickets@demo.parcelflow", roles: ["BOARDING_OFFICER"] },
+    "0200000012": { name: "Efua Mensah", role: "BOARDING_OFFICER", email: "boarding@demo.parcelflow" },
+    "0200000013": { name: "Kwabena Ofori", role: "TRANSPORT_DRIVER", email: "driver@demo.parcelflow" },
+    "0200000014": { name: "Adwoa Badu", role: "FINANCE_OFFICER", email: "finance@demo.parcelflow" },
+    "0200000015": { name: "Kojo Nyarko", role: "AUDITOR", email: "auditor@demo.parcelflow" },
 };
 
 // ── Riders ──────────────────────────────────────────────────────

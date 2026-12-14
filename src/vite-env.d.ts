@@ -7,6 +7,7 @@ interface ImportMetaEnv {
     readonly VITE_PAYSTACK_PUBLIC_KEY: string;
     readonly VITE_USE_MOCK_API?: string;
     readonly VITE_CONTACT_CENTRE?: string;
+    readonly VITE_TICKETING?: string;
 }
 
 interface ImportMeta {

@@ -15,6 +15,7 @@ import { registerVendor } from "./vendorMock";
 import { registerFleet, fleetCheckAssignable } from "./fleetMock";
 import { registerPeople, peopleCheckAssignable } from "./peopleMock";
 import { registerContact } from "./contactMock";
+import { registerTicketing } from "./ticketingMock";
 import { DEFAULT_PRICE_TABLE, estimateRoadKm, quoteFromTable, type DeliveryPriceTable } from "../utils/deliveryPricing";
 import { analyzeOffTask, checkDeliveries, normalizePoints, summarize, type DeliveryStop } from "../screens/RiderMap/trackUtils";
 
@@ -140,7 +141,7 @@ on("post", /^\/api-user\/login$/, ({ body }) => {
     const userId = acct.role === "RIDER" ? "rider-1" : user?.userId ?? "user-2";
     // UserLoginResponse
     return {
-        userId, token: `mock-token-${acct.role.toLowerCase()}`, phoneNumber, name: acct.name, role: acct.role,
+        userId, token: `mock-token-${acct.role.toLowerCase()}`, phoneNumber, name: acct.name, role: acct.role, roles: acct.roles ?? [],
         companyId: "company-demo", companyName: "M&M Demo",
         office: {
             id: HOME_OFFICE.id, name: HOME_OFFICE.name, companyId: "company-demo", code: HOME_OFFICE.code,
@@ -412,6 +413,7 @@ registerVendor(on, { parcels: PARCELS, offices: OFFICES, page, serialize: serial
 registerFleet(on, { riders: RIDERS as any, offices: OFFICES as any, homeOfficeId: HOME_OFFICE.id, assignments: ASSIGNMENTS as any });
 registerPeople(on, { users: USERS as any, riders: RIDERS as any, offices: OFFICES as any, homeOfficeId: HOME_OFFICE.id, assignments: ASSIGNMENTS as any, fuelRequests: FUEL_REQUESTS as any });
 registerContact(on, { parcels: PARCELS, offices: OFFICES as any, homeOfficeId: HOME_OFFICE.id });
+registerTicketing(on);
 registerCustomer(on, { parcels: PARCELS, offices: OFFICES, serialize: serializeParcel, quote: (officeId: string, lat: number, lng: number, kg?: number) => mockDeliveryQuote(officeId, lat, lng, kg).price });
 
 // Everything through the drawer for a day: counter takings in, driver cash payouts and advances out.

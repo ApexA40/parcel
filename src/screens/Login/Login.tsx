@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { BrandMark } from "../../components/BrandMark";
 import {
@@ -22,6 +22,7 @@ import authService from "../../services/authService";
 import { isCompanyNotActivated } from "../../utils/companyActivation";
 import { isNativeApp } from "../../native/platform";
 import { CC_LIVE } from "../Contact/ccSections";
+import { TICKETING_ROLES, ticketingHome } from "../../utils/ticketingRules";
 
 export const Login = (): JSX.Element => {
   const [showPassword, setShowPassword] = useState(false);
@@ -37,6 +38,11 @@ export const Login = (): JSX.Element => {
   // In the Android rider app, the sign-in screen is the app's own (no website marketing or sign-up link).
   const native = isNativeApp();
 
+
+  // The redirect timer started after sign-in. Cleared when this page closes: by then the effect below has
+  // already moved the user on, and a second, late redirect would undo any page they opened in the meantime.
+  const redirectTimer = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(redirectTimer.current), []);
 
   // Redirect if already authenticated
   useEffect(() => {
@@ -56,6 +62,8 @@ export const Login = (): JSX.Element => {
           navigate("/rider/dashboard", { replace: true });
         } else if (userRole === "VENDOR") {
           navigate("/partner", { replace: true });
+        } else if ((TICKETING_ROLES as readonly string[]).includes(userRole)) {
+          navigate(ticketingHome([userRole]), { replace: true });
         } else {
           navigate("/parcel/intake", { replace: true });
         }
@@ -156,6 +164,7 @@ export const Login = (): JSX.Element => {
           name: userData.name,
           email: userData.email,
           role: normalizedRole as any,
+          roles: userData.roles ?? [],
           stationId: userData.stationId,
           office: userData.office,
         });
@@ -175,7 +184,7 @@ export const Login = (): JSX.Element => {
           localStorage.setItem("rememberedPhone", phoneNumber);
         }
 
-        setTimeout(() => {
+        redirectTimer.current = setTimeout(() => {
           if (normalizedRole === "SUPER_ADMIN") {
             navigate("/admin/dashboard", { replace: true });
           } else if (normalizedRole === "ADMIN") {
@@ -190,6 +199,8 @@ export const Login = (): JSX.Element => {
             navigate("/rider/dashboard", { replace: true });
           } else if (normalizedRole === "VENDOR") {
             navigate("/partner", { replace: true });
+          } else if ((TICKETING_ROLES as readonly string[]).includes(normalizedRole)) {
+            navigate(ticketingHome([normalizedRole, ...(userData.roles ?? [])]), { replace: true });
           } else {
             navigate("/parcel/intake", { replace: true });
           }

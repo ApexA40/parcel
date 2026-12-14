@@ -10,6 +10,7 @@ import { useLocation } from "../../../contexts/LocationContext";
 import { useUser } from "../../../contexts/UserContext";
 import { useToast } from "../../../components/ui/toast";
 import userService, { AdminCreatableRole, DepartmentRole, fromBackendRole, roleRequiresOffice } from "../../../services/userService";
+import { TICKETING_LIVE } from "../../../utils/ticketingRules";
 import adminService from "../../../services/adminService";
 
 const roleColors: Record<string, string> = {
@@ -467,6 +468,7 @@ export const UserManagement = (): JSX.Element => {
                                                 <option value="" disabled>Select department</option>
                                                 <option value="PARCELHUB">Parcel Hub</option>
                                                 <option value="DELIVERYHUB">Delivery Hub</option>
+                                                {TICKETING_LIVE && <option value="TICKETINGHUB">Ticketing Hub</option>}
                                             </select>
                                         </div>
 

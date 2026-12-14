@@ -3,10 +3,18 @@ import { expect, type Page } from "@playwright/test";
 /** Demo accounts in sample mode (any password). */
 export const USERS = {
     admin: "0200000001",
+    superAdmin: "0200000006",
     manager: "0200000002",
     frontdesk: "0200000003",
     agent: "0200000004",
     rider: "0200000005",
+    // Ticketing Hub (sample bus company)
+    stationMaster: "0200000010",
+    ticketOfficer: "0200000011",
+    boardingOfficer: "0200000012",
+    driver: "0200000013",
+    auditor: "0200000015",
+    finance: "0200000014",
 } as const;
 
 export const login = async (page: Page, who: keyof typeof USERS) => {
