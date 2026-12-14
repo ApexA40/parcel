@@ -5,7 +5,6 @@ import {
   Phone,
   ChevronDownIcon,
   ChevronRightIcon,
-  ChevronLeftIcon,
   UserIcon,
   CalendarIcon,
   DownloadIcon,

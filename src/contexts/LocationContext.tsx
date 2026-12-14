@@ -3,7 +3,9 @@ import locationService from "../services/locationService";
 
 interface Station {
     id: string;
+    officeId: string;
     name: string;
+    officeName: string;
     code: string;
     address: string;
     locationName: string;
@@ -21,7 +23,9 @@ interface Station {
 
 interface Location {
     id: string;
+    locationId: string;
     name: string;
+    locationName: string;
     region: string;
     country: string;
     offices: Station[];
