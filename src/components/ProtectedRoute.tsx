@@ -6,26 +6,25 @@ interface ProtectedRouteProps {
     allowedRoles?: string[];
 }
 
+const roleDefaultPath: Record<string, string> = {
+    SUPER_ADMIN: "/admin/dashboard",
+    ADMIN:       "/admin/dashboard",
+    MANAGER:     "/delivery/search",
+    FRONTDESK:   "/parcel/search",
+    CALLER:      "/delivery/call-center",
+    RIDER:       "/rider/dashboard",
+    VENDOR:      "/partner",
+};
+
 export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowedRoles }) => {
     const { isAuthenticated, userRole } = useStation();
 
-    if (!isAuthenticated) {
-        return <Navigate to="/login" replace />;
-    }
+    if (!isAuthenticated) return <Navigate to="/login" replace />;
 
     if (allowedRoles && userRole && !allowedRoles.includes(userRole)) {
-        // Redirect to appropriate dashboard based on role
-        if (userRole === "ADMIN") {
-            return <Navigate to="/admin/stations" replace />;
-        } else if (userRole === "RIDER") {
-            return <Navigate to="/rider/dashboard" replace />;
-        } else if (userRole === "CALLER") {
-            return <Navigate to="/call-center" replace />;
-        } else {
-            return <Navigate to="/parcel-intake" replace />;
-        }
+        const fallback = roleDefaultPath[userRole] ?? "/parcel/intake";
+        return <Navigate to={fallback} replace />;
     }
 
     return <>{children}</>;
 };
-

@@ -1,4 +1,6 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
+import fleetService from "../../services/fleetService";
+import { evaluateReadiness, type InspectionPolicy, type Readiness } from "../../utils/fleetRules";
 import {
     CheckIcon,
     MapPinIcon,
@@ -9,6 +11,7 @@ import {
     UserIcon,
     AlertCircleIcon,
     X,
+    Trash2Icon,
 } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
@@ -19,15 +22,21 @@ import { ParcelResponse, RiderResponse } from "../../services/frontdeskService";
 import { useToast } from "../../components/ui/toast";
 import frontdeskService from "../../services/frontdeskService";
 import { useStation } from "../../contexts/StationContext";
+import { useLocation as useLocations } from "../../contexts/LocationContext";
+import { RoutePlanPanel, toAssignmentPlan } from "../../components/RoutePlanPanel";
+import type { RoutePlan } from "../../utils/routePlan";
 import { Label } from "@radix-ui/react-label";
+import { activeHolders, isAlreadyOut, ridersHolding, splitFreeAndTaken, uniqueByParcel, type ActiveHolder } from "../../utils/assignmentGuard";
 
 interface ParcelCardProps {
     parcel: ParcelResponse;
     isSelected: boolean;
     onToggle: () => void;
+    onRemove: () => void;
+    filterMode: 'ready' | 'assigned';
 }
 
-const ParcelCard = ({ parcel, isSelected, onToggle }: ParcelCardProps) => {
+const ParcelCard = ({ parcel, isSelected, onToggle, onRemove, filterMode }: ParcelCardProps) => {
     let statusLabel = "Ready";
     let statusColor = "bg-green-100 text-green-800";
     if (parcel.delivered) {
@@ -72,7 +81,21 @@ const ParcelCard = ({ parcel, isSelected, onToggle }: ParcelCardProps) => {
                                 </span>
                             </div>
                         </div>
-                        <Badge className={statusColor}>{statusLabel}</Badge>
+                        <div className="flex items-center gap-2">
+                            <Badge className={statusColor}>{statusLabel}</Badge>
+                            {filterMode === 'ready' && (
+                                <button
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        onRemove();
+                                    }}
+                                    className="p-1 rounded hover:bg-red-50 text-red-600 hover:text-red-700 transition-colors"
+                                    title="Remove assignment"
+                                >
+                                    <Trash2Icon className="w-3.5 h-3.5" />
+                                </button>
+                            )}
+                        </div>
                     </div>
 
                     <div className="flex flex-col gap-2">
@@ -150,7 +173,8 @@ const ParcelCard = ({ parcel, isSelected, onToggle }: ParcelCardProps) => {
 
 export const ParcelSelection = (): JSX.Element => {
     const { showToast } = useToast();
-    const { currentUser } = useStation();
+    const { currentUser, userOfficeId } = useStation();
+    const { stations } = useLocations();
     const [allParcels, setAllParcels] = useState<ParcelResponse[]>([]);
     const [filteredParcels, setFilteredParcels] = useState<ParcelResponse[]>([]);
     const [loading, setLoading] = useState(false);
@@ -159,31 +183,85 @@ export const ParcelSelection = (): JSX.Element => {
     const [riders, setRiders] = useState<RiderResponse[]>([]);
     const [loadingRiders, setLoadingRiders] = useState(false);
     const [selectedRider, setSelectedRider] = useState<string | null>(null);
+    // Fleet rules (SOP Vol. 7): a rider needs a verified inspection and a checked-out vehicle. Empty
+    // while the fleet endpoints aren't on the server, so nothing is blocked there.
+    const [fleetGate, setFleetGate] = useState<{ policy: InspectionPolicy; byRider: Map<string, Readiness> } | null>(null);
     const [isAssigning, setIsAssigning] = useState(false);
-    const [filterMode, setFilterMode] = useState<'ready' | 'assigned'>('ready');
+    // Two steps in the rider pop-up: choose the rider, then confirm the planned route.
+    const [riderStep, setRiderStep] = useState<"rider" | "plan">("rider");
+    const [routePlan, setRoutePlan] = useState<RoutePlan | null>(null);
+    const [assignOrder, setAssignOrder] = useState<string[]>([]);
 
-    const filterParcelsByMode = (parcels: ParcelResponse[], mode: 'ready' | 'assigned') => {
-        if (mode === 'assigned') {
-            return parcels.filter(p => !!p.parcelAssigned || !!p.riderInfo);
+    // Station position, once the backend returns office coordinates (handoff Part E1).
+    const station = useMemo(() => {
+        const office: any = stations.find((st) => st.id === userOfficeId) ?? currentUser?.office;
+        return office?.latitude != null && office?.longitude != null
+            ? { lat: Number(office.latitude), lng: Number(office.longitude), name: office.name as string | undefined }
+            : null;
+    }, [stations, userOfficeId, currentUser]);
+    const parcelsToPlan = useMemo(
+        () => allParcels.filter((p) => selectedParcels.has(p.parcelId)),
+        [allParcels, selectedParcels]
+    );
+    // Closing by the user is ignored mid-request; the assign handler closes it with resetRiderModal.
+    const closeRiderModal = () => {
+        if (submitLock.current) return;
+        resetRiderModal();
+    };
+    const resetRiderModal = () => {
+        setShowRiderModal(false);
+        setSelectedRider(null);
+        setRiderStep("rider");
+        setRoutePlan(null);
+    };
+    const [filterMode, setFilterMode] = useState<'ready' | 'assigned'>('ready');
+    const [removingParcel, setRemovingParcel] = useState<string | null>(null);
+    const [showRemoveConfirm, setShowRemoveConfirm] = useState(false);
+    const [parcelToRemove, setParcelToRemove] = useState<string | null>(null);
+
+    // Parcels already on an active rider assignment (from the server), and ones assigned from this
+    // page moments ago, in case the parcel list hasn't caught up yet. Both stop double assignment.
+    const [holders, setHolders] = useState<Map<string, ActiveHolder[]>>(new Map());
+    const justAssigned = useRef<Set<string>>(new Set());
+    const submitLock = useRef(false);
+
+    const filterParcelsByMode = (parcels: ParcelResponse[], mode: 'ready' | 'assigned', held: Map<string, ActiveHolder[]> = holders) => {
+        const out = (p: ParcelResponse) => isAlreadyOut(p, held) || justAssigned.current.has(p.parcelId);
+        return mode === 'assigned' ? parcels.filter(out) : parcels.filter((p) => !out(p));
+    };
+
+    /** Fresh parcels and active assignments from the server. */
+    const fetchFresh = async () => {
+        const [parcelsRes, activeRes] = await Promise.all([
+            frontdeskService.getHomeDeliveryParcels(),
+            frontdeskService.getActiveAssignments(),
+        ]);
+        const parcels = parcelsRes.success && Array.isArray(parcelsRes.data)
+            ? uniqueByParcel((parcelsRes.data as ParcelResponse[]).filter((p) => p.parcelId))
+            : null;
+        const held = activeRes.success ? activeHolders(activeRes.data ?? []) : null;
+        return { parcels, held, message: parcelsRes.message };
+    };
+
+    const applyFresh = (parcels: ParcelResponse[], held: Map<string, ActiveHolder[]> | null) => {
+        const h = held ?? holders;
+        if (held) {
+            setHolders(held);
+            // Once the server shows a parcel as out, the local reminder isn't needed.
+            justAssigned.current.forEach((id) => { if (held.has(id)) justAssigned.current.delete(id); });
         }
-        return parcels.filter(p => !p.parcelAssigned && !p.riderInfo);
+        setAllParcels(parcels);
+        setFilteredParcels(filterParcelsByMode(parcels, filterMode, h));
     };
 
     useEffect(() => {
-        const fetchHomeDeliveryParcels = async () => {
+        const load = async () => {
             setLoading(true);
             try {
-                const response = await frontdeskService.getHomeDeliveryParcels();
-
-                if (response.success && response.data) {
-                    const parcels = Array.isArray(response.data)
-                        ? response.data as ParcelResponse[]
-                        : [];
-                    const validParcels = parcels.filter(p => p.parcelId);
-                    setAllParcels(validParcels);
-                    setFilteredParcels(filterParcelsByMode(validParcels, filterMode));
-                } else {
-                    showToast(response.message || "Failed to load parcels", "error");
+                const { parcels, held, message } = await fetchFresh();
+                if (parcels) applyFresh(parcels, held);
+                else {
+                    showToast(message || "Failed to load parcels", "error");
                     setAllParcels([]);
                     setFilteredParcels([]);
                 }
@@ -196,14 +274,15 @@ export const ParcelSelection = (): JSX.Element => {
                 setLoading(false);
             }
         };
-
-        fetchHomeDeliveryParcels();
+        load();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [showToast, filterMode]);
 
     useEffect(() => {
         setFilteredParcels(filterParcelsByMode(allParcels, filterMode));
         setSelectedParcels(new Set());
-    }, [allParcels, filterMode]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [allParcels, filterMode, holders]);
 
     const toggleParcel = (parcelId: string) => {
         const newSelected = new Set(selectedParcels);
@@ -221,15 +300,24 @@ export const ParcelSelection = (): JSX.Element => {
 
     const handleAssign = () => {
         if (selectedParcels.size > 0) {
+            setRiderStep("rider");
+            setRoutePlan(null);
             setShowRiderModal(true);
             fetchRiders();
         }
     };
 
+    // Riders who already have any of the selected parcels: they can't be picked for them again.
+    const getAssignedRiderIds = (): Set<string> => ridersHolding(selectedParcels, allParcels, holders);
+
     const fetchRiders = async () => {
         setLoadingRiders(true);
         try {
-            const response = await frontdeskService.getRiders();
+            const [response, readiness, fleetSettings] = await Promise.all([frontdeskService.getRiders(), fleetService.readiness(), fleetService.getSettings()]);
+            if (readiness.success && fleetSettings.success) {
+                const now = Date.now();
+                setFleetGate({ policy: fleetSettings.data.inspectionPolicy, byRider: new Map(readiness.data.map((r) => [r.riderId, evaluateReadiness(r, now, fleetSettings.data)])) });
+            } else setFleetGate(null);
 
             if (response.success && response.data) {
                 setRiders(response.data as RiderResponse[]);
@@ -249,39 +337,109 @@ export const ParcelSelection = (): JSX.Element => {
             showToast("Please select a rider", "warning");
             return;
         }
-
+        const gate = fleetGate?.byRider.get(selectedRider);
+        if (gate && !gate.ready) {
+            if (fleetGate!.policy === "BLOCK") { showToast(`${selectedRiderData?.name ?? "This rider"} can't take parcels yet: ${gate.blockers.join("; ")}.`, "error"); return; }
+            if (!window.confirm(`${selectedRiderData?.name ?? "This rider"} isn't cleared to ride: ${gate.blockers.join("; ")}.\n\nAssign anyway?`)) return;
+        }
+        // One request at a time, even on a fast double click.
+        if (submitLock.current) return;
+        submitLock.current = true;
         setIsAssigning(true);
 
+        const wanted = assignOrder.length === selectedParcels.size ? assignOrder : Array.from(selectedParcels);
         try {
-            const parcelIds = Array.from(selectedParcels);
-            const response = await frontdeskService.assignParcelsToRider(selectedRider, parcelIds);
+            // Check again with the server right before assigning: another manager, another tab or an
+            // earlier request may already have given some of these parcels to a rider.
+            const fresh = await fetchFresh();
+            if (!fresh.parcels || !fresh.held) {
+                showToast("Couldn't check the parcels with the server. Please try again.", "error");
+                return;
+            }
+            const { free, taken, sameRider, gone } = splitFreeAndTaken(wanted, fresh.parcels, fresh.held, {
+                riderId: selectedRider,
+                reassign: filterMode === 'assigned',
+            });
+            if (taken.length || sameRider.length || gone.length) {
+                applyFresh(fresh.parcels, fresh.held);
+                resetRiderModal();
+                const who = taken.map((t) => `${t.parcelId}${t.riderName ? ` (${t.riderName})` : ""}`).join(", ");
+                showToast(
+                    [sameRider.length ? `${selectedRiderData?.name ?? "This rider"} already has: ${sameRider.join(", ")}.` : "",
+                        taken.length ? `Already with a rider: ${who}.` : "", gone.length ? `No longer waiting for delivery: ${gone.join(", ")}.` : "", "Nothing was assigned. Check the list and try again."]
+                        .filter(Boolean).join(" "),
+                    "warning"
+                );
+                return;
+            }
+
+            const parcelIds = wanted.filter((id) => free.includes(id));
+            const response = await frontdeskService.assignParcelsToRider(
+                selectedRider, parcelIds, routePlan && routePlan.order.length ? toAssignmentPlan(routePlan) : undefined
+            );
 
             if (response.success) {
+                parcelIds.forEach((id) => justAssigned.current.add(id));
                 showToast(`Successfully assigned ${parcelIds.length} parcel(s) to rider!`, "success");
-
-                setSelectedParcels(new Set());
-                setSelectedRider(null);
-                setShowRiderModal(false);
-
-                const refreshResponse = await frontdeskService.getHomeDeliveryParcels();
-                if (refreshResponse.success && refreshResponse.data) {
-                    const parcels = Array.isArray(refreshResponse.data)
-                        ? refreshResponse.data as ParcelResponse[]
-                        : [];
-                    setAllParcels(parcels);
-                    setFilteredParcels(filterParcelsByMode(parcels, filterMode));
-                } else {
-                    setAllParcels([]);
-                    setFilteredParcels([]);
-                }
             } else {
-                showToast(response.message || "Failed to assign parcels. Please try again.", "error");
+                // The request may have gone through even though we got an error (e.g. a timeout).
+                // Look before letting the manager retry.
+                const after = await fetchFresh();
+                const nowHeld = after.held ? parcelIds.filter((id) => after.held!.has(id)) : [];
+                if (nowHeld.length === parcelIds.length) {
+                    parcelIds.forEach((id) => justAssigned.current.add(id));
+                    showToast("The parcels were assigned, though the server reply was slow. Don't assign them again.", "success");
+                } else {
+                    showToast(
+                        (response.message || "Failed to assign parcels.") + (nowHeld.length ? ` ${nowHeld.length} of them did get assigned; the list is refreshed.` : " Please try again."),
+                        "error"
+                    );
+                }
+                if (after.parcels) applyFresh(after.parcels, after.held);
+                if (!nowHeld.length) return;
             }
+
+            setSelectedParcels(new Set());
+            resetRiderModal();
+            const refresh = await fetchFresh();
+            if (refresh.parcels) applyFresh(refresh.parcels, refresh.held);
         } catch (error) {
             console.error("Failed to assign parcels:", error);
-            showToast("Failed to assign parcels. Please try again.", "error");
+            showToast("Failed to assign parcels. Refresh the page before trying again.", "error");
         } finally {
+            submitLock.current = false;
             setIsAssigning(false);
+        }
+    };
+
+    const confirmRemoveAssignment = (parcelId: string) => {
+        setParcelToRemove(parcelId);
+        setShowRemoveConfirm(true);
+    };
+
+    const handleRemoveAssignment = async () => {
+        if (!parcelToRemove) return;
+
+        setRemovingParcel(parcelToRemove);
+        setShowRemoveConfirm(false);
+
+        try {
+            const response = await frontdeskService.removeParcelAssignment(parcelToRemove);
+
+            if (response.success) {
+                showToast("Parcel assignment removed successfully", "success");
+
+                const refresh = await fetchFresh();
+                if (refresh.parcels) applyFresh(refresh.parcels, refresh.held);
+            } else {
+                showToast(response.message || "Failed to remove assignment", "error");
+            }
+        } catch (error) {
+            console.error("Failed to remove assignment:", error);
+            showToast("Failed to remove assignment. Please try again.", "error");
+        } finally {
+            setRemovingParcel(null);
+            setParcelToRemove(null);
         }
     };
 
@@ -373,6 +531,8 @@ export const ParcelSelection = (): JSX.Element => {
                                     parcel={parcel}
                                     isSelected={selectedParcels.has(parcel.parcelId)}
                                     onToggle={() => toggleParcel(parcel.parcelId)}
+                                    onRemove={() => confirmRemoveAssignment(parcel.parcelId)}
+                                    filterMode={filterMode}
                                 />
                             ))}
                         </div>
@@ -390,6 +550,42 @@ export const ParcelSelection = (): JSX.Element => {
                 </main>
             </div>
 
+            {showRemoveConfirm && (
+                <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+                    <Card className="w-full max-w-md border border-[#d1d1d1] bg-white shadow-lg">
+                        <CardContent className="p-6">
+                            <div className="flex items-center gap-3 mb-4">
+                                <div className="p-2 rounded-full bg-red-100">
+                                    <AlertCircleIcon className="w-6 h-6 text-red-600" />
+                                </div>
+                                <h2 className="text-lg font-bold text-neutral-800">Remove Assignment</h2>
+                            </div>
+                            <p className="text-sm text-neutral-700 mb-6">
+                                Are you sure you want to remove this parcel assignment?
+                            </p>
+                            <div className="flex justify-end gap-3">
+                                <Button
+                                    onClick={() => {
+                                        setShowRemoveConfirm(false);
+                                        setParcelToRemove(null);
+                                    }}
+                                    variant="outline"
+                                    className="border border-[#d1d1d1]"
+                                >
+                                    Cancel
+                                </Button>
+                                <Button
+                                    onClick={handleRemoveAssignment}
+                                    className="bg-red-600 text-white hover:bg-red-700"
+                                >
+                                    Remove
+                                </Button>
+                            </div>
+                        </CardContent>
+                    </Card>
+                </div>
+            )}
+
             {showRiderModal && (
                 <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
                     <Card className="w-full max-w-4xl border border-[#d1d1d1] bg-white shadow-lg max-h-[90vh] overflow-y-auto">
@@ -397,13 +593,13 @@ export const ParcelSelection = (): JSX.Element => {
                             <div className="flex items-center justify-between mb-6">
                                 <div className="flex items-center gap-2">
                                     <UserIcon className="w-6 h-6 text-[#ea690c]" />
-                                    <h2 className="text-xl font-bold text-neutral-800">Select Rider</h2>
+                                    <h2 className="text-xl font-bold text-neutral-800">
+                                        {riderStep === "rider" ? "Select Rider" : `Route plan for ${selectedRiderData?.name ?? "rider"}`}
+                                    </h2>
+                                    <span className="text-xs text-[#9a9a9a] ml-1">Step {riderStep === "rider" ? 1 : 2} of 2</span>
                                 </div>
                                 <button
-                                    onClick={() => {
-                                        setShowRiderModal(false);
-                                        setSelectedRider(null);
-                                    }}
+                                    onClick={closeRiderModal}
                                     className="text-[#9a9a9a] hover:text-neutral-800 transition-colors"
                                 >
                                     <X className="w-5 h-5" />
@@ -418,6 +614,37 @@ export const ParcelSelection = (): JSX.Element => {
                                 </div>
                             )}
 
+                            {riderStep === "plan" ? (
+                                <div className="flex flex-col gap-4">
+                                    <p className="text-sm text-[#5d5d5d]">
+                                        The best order to deliver these parcels, starting and ending at the station. Move stops up or down if needed, then assign.
+                                    </p>
+                                    <RoutePlanPanel
+                                        parcels={parcelsToPlan}
+                                        station={station}
+                                        onChange={(plan, order) => { setRoutePlan(plan); setAssignOrder(order); }}
+                                    />
+                                    <div className="flex justify-between gap-3 pt-4 border-t border-[#d1d1d1]">
+                                        <Button onClick={() => setRiderStep("rider")} variant="outline" className="border border-[#d1d1d1]">
+                                            Back
+                                        </Button>
+                                        <Button
+                                            onClick={handleAssignToRider}
+                                            disabled={isAssigning || (!routePlan && parcelsToPlan.some((p) => p.receiverLatitude != null))}
+                                            className="bg-[#ea690c] text-white hover:bg-[#ea690c]/90 disabled:opacity-50"
+                                        >
+                                            {isAssigning ? (
+                                                <>
+                                                    <Loader className="w-4 h-4 animate-spin mr-2" />
+                                                    Assigning...
+                                                </>
+                                            ) : (
+                                                `Assign ${selectedParcels.size} Parcel(s) to ${selectedRiderData?.name || "Rider"}`
+                                            )}
+                                        </Button>
+                                    </div>
+                                </div>
+                            ) : (
                             <div className="flex flex-col gap-4">
                                 <p className="text-sm text-[#5d5d5d]">
                                     Select an available rider for the selected parcels
@@ -442,14 +669,22 @@ export const ParcelSelection = (): JSX.Element => {
                                             {riders.map((rider) => {
                                                 const isSelected = selectedRider === rider.userId;
                                                 const riderName = rider.name || rider.email || "Unknown";
+                                                const assignedRiderIds = getAssignedRiderIds();
+                                                const gate = fleetGate?.byRider.get(rider.userId);
+                                                const fleetBlocked = !!gate && !gate.ready && fleetGate!.policy === "BLOCK";
+                                                const isDisabled = assignedRiderIds.has(rider.userId) || fleetBlocked;
 
                                                 return (
                                                     <div
                                                         key={rider.userId}
-                                                        onClick={() => setSelectedRider(rider.userId)}
-                                                        className={`flex flex-col gap-4 p-4 rounded-lg border cursor-pointer transition-colors ${isSelected
-                                                            ? "border-[#ea690c] bg-orange-50"
-                                                            : "border-[#d1d1d1] bg-white hover:bg-gray-50"
+                                                        title={gate && !gate.ready ? gate.blockers.join(" · ") : undefined}
+                                                        onClick={() => !isDisabled && setSelectedRider(rider.userId)}
+                                                        className={`flex flex-col gap-4 p-4 rounded-lg border transition-colors ${
+                                                            isDisabled
+                                                                ? "border-gray-200 bg-gray-50 opacity-50 cursor-not-allowed"
+                                                                : isSelected
+                                                                    ? "border-[#ea690c] bg-orange-50 cursor-pointer"
+                                                                    : "border-[#d1d1d1] bg-white hover:bg-gray-50 cursor-pointer"
                                                             }`}
                                                     >
                                                         <div className="flex items-start justify-between">
@@ -473,6 +708,17 @@ export const ParcelSelection = (): JSX.Element => {
                                                                             {formatPhoneNumber(rider.phoneNumber)}
                                                                         </span>
                                                                     )}
+                                                                    {assignedRiderIds.has(rider.userId) && (
+                                                                        <span className="[font-family:'Lato',Helvetica] font-normal text-red-600 text-xs mt-1">
+                                                                            Already assigned
+                                                                        </span>
+                                                                    )}
+                                                                    {gate && !gate.ready && (
+                                                                        <span className={`text-xs mt-1 ${fleetBlocked ? "text-red-600" : "text-amber-700"}`}>
+                                                                            {fleetBlocked ? "Not cleared to ride" : "Warning"}: {gate.blockers[0]}{gate.blockers.length > 1 ? ` (+${gate.blockers.length - 1} more)` : ""}
+                                                                        </span>
+                                                                    )}
+                                                                    {gate?.ready && gate.warnings.length > 0 && <span className="text-xs mt-1 text-amber-700">{gate.warnings[0]}</span>}
                                                                 </div>
                                                             </div>
 
@@ -526,34 +772,24 @@ export const ParcelSelection = (): JSX.Element => {
                                         {selectedRider && (
                                             <div className="flex justify-end gap-3 pt-4 border-t border-[#d1d1d1]">
                                                 <Button
-                                                    onClick={() => {
-                                                        setShowRiderModal(false);
-                                                        setSelectedRider(null);
-                                                    }}
+                                                    onClick={closeRiderModal}
                                                     variant="outline"
                                                     className="border border-[#d1d1d1]"
                                                 >
                                                     Cancel
                                                 </Button>
                                                 <Button
-                                                    onClick={handleAssignToRider}
-                                                    disabled={isAssigning}
-                                                    className="bg-[#ea690c] text-white hover:bg-[#ea690c]/90 disabled:opacity-50"
+                                                    onClick={() => { setRoutePlan(null); setRiderStep("plan"); }}
+                                                    className="bg-[#ea690c] text-white hover:bg-[#ea690c]/90"
                                                 >
-                                                    {isAssigning ? (
-                                                        <>
-                                                            <Loader className="w-4 h-4 animate-spin mr-2" />
-                                                            Assigning...
-                                                        </>
-                                                    ) : (
-                                                        `Assign ${selectedParcels.size} Parcel(s) to ${selectedRiderData?.name || "Rider"}`
-                                                    )}
+                                                    Next: plan route
                                                 </Button>
                                             </div>
                                         )}
                                     </>
                                 )}
                             </div>
+                            )}
                         </CardContent>
                     </Card>
                 </div>

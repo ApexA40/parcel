@@ -17,6 +17,8 @@ interface RiderStatusResponse {
 }
 
 interface RiderParcelResponse {
+    itemCost?: number;
+    prepaidAmount?: number;
     parcelId: string;
     parcelDescription?: string;
     inboundCost?: number;
@@ -38,6 +40,10 @@ interface RiderParcelResponse {
     inboudPayed?: string;
     shelfId?: string;
     homeDelivery?: boolean;
+    // Pinned drop-off chosen at intake (docs/BACKEND_HANDOFF.md, Part A)
+    receiverLatitude?: number;
+    receiverLongitude?: number;
+    receiverLocationName?: string;
     pod?: boolean;
     delivered?: boolean;
     cancelled?: boolean;
@@ -64,6 +70,15 @@ export interface RiderAssignmentResponse {
     officeId?: string;
     payed?: boolean;
     paymentMethod?: string | null;
+    /** Route the manager confirmed when assigning (docs/BACKEND_HANDOFF.md Part F). */
+    routePlan?: {
+        method: "GOOGLE" | "ESTIMATE";
+        stopOrder: string[];
+        totalKm: number;
+        totalMinutes: number;
+        encodedPath?: string;
+        plannedAt?: number;
+    } | null;
 }
 
 interface UpdateAssignmentStatusRequest {
@@ -89,6 +104,7 @@ class RiderService {
             baseURL: API_BASE_URL_RIDER,
             headers: {
                 'Content-Type': 'application/json',
+                'ngrok-skip-browser-warning': 'true',
             },
         });
 
@@ -122,7 +138,8 @@ class RiderService {
      */
     async updateRiderStatus(status: RiderStatus): Promise<ApiResponse> {
         try {
-            const response = await this.apiClient.post<RiderStatusResponse>('/rider-status', {
+            // PUT per the backend spec (PUT /api-rider/rider-status)
+            const response = await this.apiClient.put<RiderStatusResponse>('/rider-status', {
                 riderStatus: status,
             });
             return {
@@ -191,11 +208,17 @@ class RiderService {
                     senderPhoneNumber: parcelItem.senderPhoneNumber,
                     receiverName: parcelItem.receiverName,
                     receiverAddress: parcelItem.receiverAddress,
+                    receiverLatitude: parcelItem.receiverLatitude ?? undefined,
+                    receiverLongitude: parcelItem.receiverLongitude ?? undefined,
+                    receiverLocationName: parcelItem.receiverLocationName ?? undefined,
                     recieverPhoneNumber: receiverPhone, // Map receiverPhoneNumber to recieverPhoneNumber (typo in interface)
                     shelfName: parcelItem.shelfName,
                     shelfId: parcelItem.shelfId,
                     homeDelivery: parcelItem.homeDelivery,
                     pod: parcelItem.POD || parcelItem.pod,
+                    itemCost: parcelItem.itemCost ?? parcelItem.ItemCost,
+                    // Paid online with the customer's delivery booking: the rider must not collect it again.
+                    prepaidAmount: parcelItem.prepaidAmount ?? parcelItem.deliveryPrepaidAmount ?? 0,
                     delivered: parcelItem.delivered || parcelItem.payed || false,
                     cancelled: parcelItem.cancelled || false,
                     returned: parcelItem.returned || false,
@@ -232,6 +255,7 @@ class RiderService {
                             officeId: item.officeId,
                             payed: item.payed,
                             paymentMethod: item.payementMethod || item.paymentMethod,
+                            routePlan: item.routePlan ?? null,
                         } as RiderAssignmentResponse);
                     });
                 } else if (item.assignmentId && item.parcel) {
@@ -251,6 +275,7 @@ class RiderService {
                         officeId: item.officeId,
                         payed: item.payed,
                         paymentMethod: item.paymentMethod,
+                        routePlan: item.routePlan ?? null,
                     } as RiderAssignmentResponse);
                 } else {
                     // Very old format: just a parcel, need to map it
@@ -275,7 +300,20 @@ class RiderService {
                 }
             });
 
-            const mappedContent = flattenedAssignments;
+            // A parcel on two active assignments (a duplicate) is shown once, under the newest one,
+            // so the rider doesn't deliver or collect for it twice. Finished history is left alone.
+            const ACTIVE = new Set(["ASSIGNED", "ACCEPTED", "PICKED_UP"]);
+            const newestActive = new Map<string, RiderAssignmentResponse>();
+            flattenedAssignments.forEach((a) => {
+                const id = a.parcel?.parcelId;
+                if (!id || !ACTIVE.has(a.status)) return;
+                const cur = newestActive.get(id);
+                if (!cur || (a.assignedAt || 0) > (cur.assignedAt || 0)) newestActive.set(id, a);
+            });
+            const mappedContent = flattenedAssignments.filter((a) => {
+                const id = a.parcel?.parcelId;
+                return !id || !ACTIVE.has(a.status) || newestActive.get(id) === a;
+            });
 
             console.log('Mapped assignments:', mappedContent.length);
             console.log('Original assignments count:', items.length);
@@ -394,22 +432,24 @@ class RiderService {
         assignmentId: string,
         status: AssignmentStatus,
         confirmationCode?: string,
-
         reason?: string,
-
+        paymentMethod?: string,
+        parcelId?: string,
     ): Promise<ApiResponse> {
         try {
+            // DeliveryStatusUpdateRequest: status, returnReason, confirmationCode, payementMethod (sic), parcelId
             const requestBody: UpdateAssignmentStatusRequest = {
                 status,
+                ...(parcelId ? { parcelId } : {}),
             };
 
-            if (status === "DELIVERED" && confirmationCode) {
-                requestBody.confirmationCode = confirmationCode;
+            if (status === "DELIVERED") {
+                if (confirmationCode) requestBody.confirmationCode = confirmationCode;
+                if (paymentMethod) requestBody.payementMethod = paymentMethod;
             }
 
             if (status === "RETURNED" && reason) {
-                requestBody.cancelationReason = reason;
-
+                requestBody.returnReason = reason;
             }
 
             const response = await this.apiClient.put<{ message: string }>(

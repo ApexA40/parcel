@@ -55,6 +55,7 @@ class AuthService {
             baseURL: API_BASE_URL,
             headers: {
                 'Content-Type': 'application/json',
+                'ngrok-skip-browser-warning': 'true',
             },
         });
 
@@ -171,7 +172,7 @@ class AuthService {
     /**
      * Login with phone number and password
      */
-    async loginWithPhone(phoneNumber: string, password: string): Promise<{ success: boolean; message: string; data?: any }> {
+    async loginWithPhone(phoneNumber: string, password: string): Promise<{ success: boolean; message: string; data?: any; status?: number; code?: string }> {
         try {
             const response = await this.apiClient.post<AuthResponse>('/login', {
                 phoneNumber: phoneNumber.trim(),
@@ -225,6 +226,8 @@ class AuthService {
             return {
                 success: false,
                 message: error.response?.data?.message || 'Login failed. Please check your credentials and try again.',
+                status: error.response?.status,
+                code: error.response?.data?.code ?? error.response?.data?.errorCode,
             };
         }
     }
@@ -236,6 +239,11 @@ class AuthService {
         localStorage.removeItem(this.tokenKey);
         localStorage.removeItem(this.refreshTokenKey);
         localStorage.removeItem(this.userKey);
+        
+        // Clear cached stations/locations on logout
+        localStorage.removeItem('cached_locations');
+        localStorage.removeItem('cached_stations');
+        localStorage.removeItem('cached_locations_timestamp');
     }
 
     /**
@@ -279,6 +287,17 @@ class AuthService {
      */
     private setUser(user: any): void {
         localStorage.setItem(this.userKey, JSON.stringify(user));
+    }
+
+    /**
+     * Update the stored copy of the user's own station (from login) after a save, e.g. the pickup
+     * charge, so screens that fall back to it show the new values. Tells listeners it changed.
+     */
+    updateStoredOffice(patch: Record<string, unknown>): void {
+        const user = this.getUser();
+        if (!user?.office) return;
+        this.setUser({ ...user, office: { ...user.office, ...patch } });
+        window.dispatchEvent(new Event("pf-office-updated"));
     }
 
     /**
@@ -338,13 +357,14 @@ class AuthService {
     }
 
     /**
-     * Reset password using verification ID (OTP) and new password
+     * Reset password using verification ID, verification code (OTP) and new password
      */
-    async resetPassword(verificationId: string, newPassword: string): Promise<{ success: boolean; message: string }> {
+    async resetPassword(verificationId: string, verificationCode: string, newPassword: string): Promise<{ success: boolean; message: string }> {
         try {
             const response = await this.apiClient.post<{ message: string }>('/reset-password', {
-                verificationId: verificationId.trim(),
                 newPassword: newPassword.trim(),
+                verificationId: verificationId.trim(),
+                verificationCode: verificationCode.trim(),
             });
 
             return {

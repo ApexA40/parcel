@@ -11,9 +11,12 @@ import { Label } from "../../../components/ui/label";
 import { Textarea } from "../../../components/ui/textarea";
 import { Badge } from "../../../components/ui/badge";
 import { Switch } from "../../../components/ui/switch";
-import { PlusIcon, Package, User, Truck, FileText, Save, X } from "lucide-react";
+import { PlusIcon, Package, User, Truck, FileText, Save, X, ImageIcon } from "lucide-react";
 import { CostInput } from "../../../components/ui/CostInput";
+import { DeliveryLocationPicker, type DeliveryLocation } from "../../../components/DeliveryLocationPicker";
 import { useToast } from "../../../components/ui/toast";
+import { useDeliveryQuote } from "../useDeliveryQuote";
+import { OVERRIDE_REASONS, type OverrideReason } from "../../../utils/deliveryPricing";
 
 interface ParcelFormData {
     driverName?: string;
@@ -23,15 +26,32 @@ interface ParcelFormData {
     senderPhone?: string;
     recipientName: string;
     recipientPhone: string;
+    alternativePhone?: string;
     receiverAddress?: string;
     itemDescription?: string;
-    shelfLocation: string; // Stores shelf ID
-    shelfName?: string; // Stores shelf name for display
+    shelfLocation: string;
+    shelfName?: string;
     itemValue: number;
     pickUpCost?: number;
     homeDelivery?: boolean;
     deliveryCost?: number;
     hasCalled?: boolean;
+    images?: string[];
+    parcelWeight?: number;
+    fragile?: boolean;
+    /** Pinned drop-off point; required for home delivery when the map is available. */
+    deliveryLocation?: DeliveryLocation;
+    /** How the delivery price was set (distance-based pricing, stage 1). */
+    deliveryPricing?: DeliveryPricingInfo;
+}
+
+export interface DeliveryPricingInfo {
+    distanceKm: number;
+    distanceSource: "ROAD" | "ESTIMATE";
+    suggestedDeliveryCost: number;
+    pricingTableVersion?: number;
+    /** Set when staff charged something other than the suggestion. */
+    priceOverrideReason?: OverrideReason;
 }
 
 interface InfoSectionProps {
@@ -121,15 +141,45 @@ export const InfoSection = ({
     const [senderPhone, setSenderPhone] = useState("");
     const [recipientName, setRecipientName] = useState("");
     const [phoneNumber, setPhoneNumber] = useState("");
+    const [alternativePhone, setAlternativePhone] = useState("");
     const [receiverAddress, setReceiverAddress] = useState("");
     const [itemDescription, setItemDescription] = useState("");
     const [shelf, setShelf] = useState("");
     const [itemValue, setItemValue] = useState<number | undefined>(undefined);
     const [homeDelivery, setHomeDelivery] = useState(false);
     const [deliveryCost, setDeliveryCost] = useState<number | undefined>(undefined);
+    const [deliveryLocation, setDeliveryLocation] = useState<DeliveryLocation | null>(null);
+    // If Google Maps can't load we can't enforce a pin; staff may still save (the backend accepts it without one).
+    const [mapAvailable, setMapAvailable] = useState(true);
     const [specialNotes, setSpecialNotes] = useState("");
     const [phoneError, setPhoneError] = useState("");
     const [isDriverLocked, setIsDriverLocked] = useState(false);
+    const [images, setImages] = useState<string[]>([]);
+    const [parcelWeight, setParcelWeight] = useState<number | undefined>(undefined);
+    const [fragile, setFragile] = useState(false);
+    // Suggested delivery price from distance and weight; staff may change it with a reason.
+    const { quote, loading: quoteLoading } = useDeliveryQuote(homeDelivery, deliveryLocation, parcelWeight, fragile);
+    const [overrideReason, setOverrideReason] = useState<OverrideReason | "">("");
+    const lastSuggested = useRef<number | null>(null);
+    useEffect(() => {
+        if (!quote) return;
+        // Fill in the suggestion unless staff have typed their own price.
+        if (deliveryCost === undefined || deliveryCost === lastSuggested.current) setDeliveryCost(quote.price);
+        lastSuggested.current = quote.price;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [quote?.price]);
+    const priceOverridden = !!quote && deliveryCost != null && Math.abs(deliveryCost - quote.price) > 0.009;
+    useEffect(() => { if (!priceOverridden) setOverrideReason(""); }, [priceOverridden]);
+    const pricingInfo = (): DeliveryPricingInfo | undefined =>
+        homeDelivery && quote
+            ? {
+                distanceKm: quote.distanceKm,
+                distanceSource: quote.distanceSource,
+                suggestedDeliveryCost: quote.price,
+                pricingTableVersion: quote.tableVersion,
+                priceOverrideReason: priceOverridden && overrideReason ? overrideReason : undefined,
+            }
+            : undefined;
     const [addresses, setAddresses] = useState<Address[]>([]);
     const [loadingAddresses, setLoadingAddresses] = useState(false);
     const [showAddressDropdown, setShowAddressDropdown] = useState(false);
@@ -185,6 +235,7 @@ export const InfoSection = ({
             // Successful save completed - clear all form fields
             setRecipientName("");
             setPhoneNumber("");
+            setAlternativePhone("");
             setReceiverAddress("");
             setSenderName("");
             setSenderPhone("");
@@ -193,6 +244,8 @@ export const InfoSection = ({
             setItemValue(undefined);
             setHomeDelivery(false);
             setDeliveryCost(undefined);
+            setOverrideReason("");
+            lastSuggested.current = null;
             setSpecialNotes("");
             setPhoneError("");
             setSaveToAddressListChecked(false);
@@ -200,6 +253,10 @@ export const InfoSection = ({
             setDriverPhone("");
             setVehicleNumber("");
             setIsDriverLocked(false);
+            setImages([]);
+            setParcelWeight(undefined);
+            setFragile(false);
+        setFragile(false);
         }
     }, [parcels.length, sessionDriver]);
 
@@ -263,6 +320,14 @@ export const InfoSection = ({
                 setPhoneError("Delivery cost is required when home delivery is enabled");
                 return false;
             }
+            if (mapAvailable && !deliveryLocation) {
+                setPhoneError("Choose the delivery location: search a landmark or pin it on the map");
+                return false;
+            }
+            if (priceOverridden && !overrideReason) {
+                setPhoneError(`Say why the delivery price differs from the suggested GHC ${quote!.price.toFixed(2)}, or use the suggested price`);
+                return false;
+            }
         }
         return true;
     };
@@ -289,6 +354,7 @@ export const InfoSection = ({
             senderPhone: senderPhone.trim() || undefined,
             recipientName: recipientName.trim(),
             recipientPhone: phoneNumber.trim(),
+            alternativePhone: alternativePhone.trim() || undefined,
             receiverAddress: receiverAddress.trim() || undefined,
             itemDescription: itemDescription.trim() || undefined,
             shelfLocation: shelf, // Store shelf ID
@@ -298,6 +364,11 @@ export const InfoSection = ({
             homeDelivery: homeDelivery,
             deliveryCost: homeDelivery && deliveryCost != null ? deliveryCost : undefined,
             hasCalled: homeDelivery ? true : undefined,
+            images: images.length ? [...images] : undefined,
+            parcelWeight: parcelWeight || undefined,
+            fragile: fragile || undefined,
+            deliveryLocation: homeDelivery && deliveryLocation ? deliveryLocation : undefined,
+            deliveryPricing: pricingInfo(),
         };
 
         onAddParcel(parcelData);
@@ -335,6 +406,7 @@ export const InfoSection = ({
         // Clear only parcel information, keep driver locked
         setRecipientName("");
         setPhoneNumber("");
+        setAlternativePhone("");
         setReceiverAddress("");
         setSenderName("");
         setSenderPhone("");
@@ -343,9 +415,15 @@ export const InfoSection = ({
         setItemValue(undefined);
         setHomeDelivery(false);
         setDeliveryCost(undefined);
+        setOverrideReason("");
+        lastSuggested.current = null;
+        setDeliveryLocation(null);
         setSpecialNotes("");
         setPhoneError("");
         setSaveToAddressListChecked(false);
+        setImages([]);
+        setParcelWeight(undefined);
+        setFragile(false);
     };
 
     const handleSaveDirectly = () => {
@@ -370,6 +448,7 @@ export const InfoSection = ({
             senderPhone: senderPhone.trim() || undefined,
             recipientName: recipientName.trim(),
             recipientPhone: phoneNumber.trim(),
+            alternativePhone: alternativePhone.trim() || undefined,
             receiverAddress: receiverAddress.trim() || undefined,
             itemDescription: itemDescription.trim() || undefined,
             shelfLocation: shelf, // Store shelf ID
@@ -379,6 +458,11 @@ export const InfoSection = ({
             homeDelivery: homeDelivery,
             deliveryCost: homeDelivery && deliveryCost != null ? deliveryCost : undefined,
             hasCalled: homeDelivery ? true : undefined,
+            images: images.length ? [...images] : undefined,
+            parcelWeight: parcelWeight || undefined,
+            fragile: fragile || undefined,
+            deliveryLocation: homeDelivery && deliveryLocation ? deliveryLocation : undefined,
+            deliveryPricing: pricingInfo(),
         };
 
         // Capture address-list preference and values for after parcel save (behind the scene)
@@ -413,6 +497,7 @@ export const InfoSection = ({
         onSaveAll(parcelData, onParcelSaveSuccess);
         setRecipientName("");
         setPhoneNumber("");
+        setAlternativePhone("");
         setReceiverAddress("");
         setSenderName("");
         setSenderPhone("");
@@ -421,8 +506,14 @@ export const InfoSection = ({
         setItemValue(undefined);
         setHomeDelivery(false);
         setDeliveryCost(undefined);
+        setOverrideReason("");
+        lastSuggested.current = null;
+        setDeliveryLocation(null);
         setSpecialNotes("");
         setPhoneError("");
+        setImages([]);
+        setParcelWeight(undefined);
+        setFragile(false);
     };
 
     // Check if driver fields are filled (considering locked state)
@@ -437,7 +528,7 @@ export const InfoSection = ({
         phoneNumber.trim() &&
         shelf.trim() &&
         !phoneError &&
-        (!homeDelivery || (receiverAddress.trim() && deliveryCost != null && deliveryCost > 0));
+        (!homeDelivery || (receiverAddress.trim() && deliveryCost != null && deliveryCost > 0 && (!mapAvailable || !!deliveryLocation)));
 
     return (
         <div className="space-y-4">
@@ -481,6 +572,9 @@ export const InfoSection = ({
                                             <p className="text-xs text-green-600 mt-1 font-semibold">
                                                 🏠 Home Delivery - GHC {parcel.deliveryCost?.toFixed(2) || "0.00"}
                                             </p>
+                                        )}
+                                        {parcel.homeDelivery && parcel.deliveryLocation && (
+                                            <p className="text-xs text-[#5d5d5d] mt-0.5">📍 {parcel.deliveryLocation.name}</p>
                                         )}
                                     </div>
                                     <div className="flex items-center gap-3">
@@ -670,7 +764,7 @@ export const InfoSection = ({
                                     Receiver Information
                                 </h3>
                             </div>
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                                 <div className="flex flex-col gap-2">
                                     <Label className="text-sm font-semibold text-neutral-800">
                                         Recipient Name <span className="text-[#e22420]">*</span>
@@ -708,6 +802,28 @@ export const InfoSection = ({
                                     {phoneError && (
                                         <p className="text-xs text-[#e22420] mt-1">{phoneError}</p>
                                     )}
+                                </div>
+
+                                <div className="flex flex-col gap-2">
+                                    <Label className="text-sm font-semibold text-neutral-800">
+                                        Alternative Phone
+                                    </Label>
+                                    <div className="relative">
+                                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500 text-sm font-medium pointer-events-none z-10">
+                                            +233
+                                        </span>
+                                        <Input
+                                            type="tel"
+                                            value={alternativePhone.startsWith("+233") ? alternativePhone.substring(4) : alternativePhone}
+                                            onChange={(e) => {
+                                                const digits = e.target.value.replace(/\D/g, "").substring(0, 10);
+                                                setAlternativePhone(digits ? normalizePhoneNumber(digits) : "");
+                                            }}
+                                            placeholder="0XXXXXXXXX or XXXXXXXXX"
+                                            className="pl-14 pr-3 w-full rounded-lg border border-[#d1d1d1] bg-white py-2.5 [font-family:'Lato',Helvetica] font-normal text-neutral-700 placeholder:text-[#b0b0b0] focus:outline-none focus:ring-2 focus:ring-[#ea690c] focus:border-[#ea690c]"
+                                            maxLength={10}
+                                        />
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -791,6 +907,7 @@ export const InfoSection = ({
                                                 if (!checked) {
                                                     setReceiverAddress("");
                                                     setDeliveryCost(undefined);
+                                                    setDeliveryLocation(null);
                                                     setSaveToAddressListChecked(false);
                                                 }
                                             }}
@@ -852,6 +969,35 @@ export const InfoSection = ({
                                                         placeholder="0"
                                                         inputClassName="w-full rounded-lg border border-[#d1d1d1] bg-white px-3 py-2"
                                                     />
+                                                    {quoteLoading ? (
+                                                        <p className="text-xs text-[#6b7280]">Working out the price…</p>
+                                                    ) : quote ? (
+                                                        <div className="space-y-1.5 rounded-lg border border-orange-100 bg-orange-50/60 px-2.5 py-2 text-xs" data-testid="delivery-quote">
+                                                            <p className="text-neutral-700">
+                                                                Suggested <b className="text-[#ea690c]">GHC {quote.price.toFixed(2)}</b> · {quote.distanceKm} km {quote.distanceSource === "ESTIMATE" ? "(estimated)" : "by road"}
+                                                                {parcelWeight ? ` · ${parcelWeight} kg` : ""}{fragile ? " · fragile" : ""}
+                                                            </p>
+                                                            <p className="text-[#6b7280]">{quote.lines.map((l) => `${l.label} ${l.amount.toFixed(2)}`).join(" + ")}</p>
+                                                            {priceOverridden && (
+                                                                <div className="space-y-1">
+                                                                    <select
+                                                                        aria-label="Why is the price different?"
+                                                                        value={overrideReason}
+                                                                        onChange={(e) => setOverrideReason(e.target.value as OverrideReason)}
+                                                                        className={`w-full rounded-md border bg-white px-2 py-1.5 text-xs ${overrideReason ? "border-[#d1d1d1]" : "border-red-300"}`}
+                                                                    >
+                                                                        <option value="">Why is the price different? *</option>
+                                                                        {OVERRIDE_REASONS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+                                                                    </select>
+                                                                    <button type="button" onClick={() => setDeliveryCost(quote.price)} className="font-semibold text-[#ea690c] hover:underline">Use suggested price</button>
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    ) : deliveryLocation ? (
+                                                        <p className="text-xs text-[#9a9a9a]">No price table for this station yet; enter the price.</p>
+                                                    ) : (
+                                                        <p className="text-xs text-[#9a9a9a]">Pin the delivery location to get a suggested price.</p>
+                                                    )}
                                                 </div>
                                                 <div className="flex flex-col gap-2">
                                                     <Label className="text-sm font-semibold text-neutral-800">
@@ -868,7 +1014,100 @@ export const InfoSection = ({
                                                     </div>
                                                 </div>
                                             </div>
+                                            <div className="flex flex-col gap-2 pt-4">
+                                                <Label className="text-sm font-semibold text-neutral-800">
+                                                    Delivery Location on Map <span className="text-[#e22420]">*</span>
+                                                </Label>
+                                                <p className="text-xs text-[#5d5d5d] -mt-1">
+                                                    Search a nearby landmark or business, or pin the exact spot on the map, so the rider knows where the parcel is going.
+                                                </p>
+                                                <DeliveryLocationPicker
+                                                    value={deliveryLocation}
+                                                    onChange={(loc) => {
+                                                        setDeliveryLocation(loc);
+                                                        // Fill the address box from the place when it's still empty.
+                                                        if (loc && !receiverAddress.trim()) setReceiverAddress(loc.address || loc.name);
+                                                        if (loc) setPhoneError("");
+                                                    }}
+                                                    onAvailabilityChange={setMapAvailable}
+                                                    error={phoneError.startsWith("Choose the delivery location") ? phoneError : undefined}
+                                                />
+                                            </div>
                                         </>
+                                    )}
+                                </div>
+
+                                <div className="flex flex-col gap-2 md:col-span-2">
+                                    <Label className="text-sm font-semibold text-neutral-800">
+                                        Parcel Weight (kg)
+                                    </Label>
+                                    <input
+                                        type="number"
+                                        min={0}
+                                        step={0.1}
+                                        placeholder="e.g. 2.5"
+                                        value={parcelWeight ?? ""}
+                                        onChange={e => {
+                                            const v = parseFloat(e.target.value);
+                                            setParcelWeight(isNaN(v) ? undefined : v);
+                                        }}
+                                        className="w-full md:w-48 px-3 py-2 rounded-lg border border-[#d1d1d1] bg-white focus:outline-none focus:ring-2 focus:ring-[#ea690c]"
+                                    />
+                                    <label className="mt-1 flex w-fit cursor-pointer items-center gap-2 text-sm text-neutral-800">
+                                        <input type="checkbox" checked={fragile} onChange={(e) => setFragile(e.target.checked)} className="h-4 w-4 accent-[#ea690c]" />
+                                        Fragile: handle with care
+                                        <span className="text-xs text-[#9a9a9a]">(may add a handling fee to home delivery)</span>
+                                    </label>
+                                </div>
+
+                                <div className="flex flex-col gap-2 md:col-span-2">
+                                    <Label className="text-sm font-semibold text-neutral-800">
+                                        Parcel Images <span className="text-xs font-normal text-[#9a9a9a]">(optional)</span>
+                                    </Label>
+                                    <label className="flex flex-col items-center justify-center gap-2 cursor-pointer w-full px-4 py-6 rounded-xl border-2 border-dashed border-[#d1d1d1] hover:border-[#ea690c] hover:bg-orange-50/40 transition-all group">
+                                        <div className="flex items-center justify-center w-10 h-10 rounded-full bg-orange-100 group-hover:bg-orange-200 transition-colors">
+                                            <ImageIcon className="w-5 h-5 text-[#ea690c]" />
+                                        </div>
+                                        <div className="text-center">
+                                            <p className="text-sm font-medium text-neutral-700 group-hover:text-[#ea690c] transition-colors">
+                                                Click to upload images
+                                            </p>
+                                            <p className="text-xs text-[#9a9a9a] mt-0.5">PNG, JPG, WEBP · Max 3MB per image</p>
+                                        </div>
+                                        <input
+                                            type="file" accept="image/*" multiple className="hidden"
+                                            onChange={e => {
+                                                Array.from(e.target.files ?? []).forEach(file => {
+                                                    if (file.size > 3 * 1024 * 1024) {
+                                                        showToast(`"${file.name}" exceeds 3MB limit.`, "error");
+                                                        return;
+                                                    }
+                                                    const reader = new FileReader();
+                                                    reader.onload = () => {
+                                                        const b64 = (reader.result as string).split(",")[1];
+                                                        setImages(prev => [...prev, b64]);
+                                                    };
+                                                    reader.readAsDataURL(file);
+                                                });
+                                                e.target.value = "";
+                                            }}
+                                        />
+                                    </label>
+                                    {images.length > 0 && (
+                                        <div className="flex flex-wrap gap-2 mt-1">
+                                            {images.map((b64, i) => (
+                                                <div key={i} className="relative w-20 h-20 rounded-xl overflow-hidden border-2 border-[#d1d1d1] shadow-sm">
+                                                    <img src={`data:image/jpeg;base64,${b64}`} alt={`img-${i}`} className="w-full h-full object-cover" />
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setImages(prev => prev.filter((_, idx) => idx !== i))}
+                                                        className="absolute top-1 right-1 bg-black/60 hover:bg-black/80 text-white rounded-full p-0.5 transition-colors"
+                                                    >
+                                                        <X className="w-3 h-3" />
+                                                    </button>
+                                                </div>
+                                            ))}
+                                        </div>
                                     )}
                                 </div>
 

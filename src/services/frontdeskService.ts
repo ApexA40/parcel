@@ -1,6 +1,39 @@
 import axios, { AxiosInstance } from 'axios';
 import authService from './authService';
-import { API_ENDPOINTS } from '../config/api';
+import { API_ENDPOINTS, API_V2 } from '../config/api';
+import type { CounterCollection, CounterPayment } from '../utils/counterPickup';
+
+/** A closed counter cash-up (proposed, handoff Part L). */
+export interface CashUpRecord {
+    date: string;
+    expectedCash: number;
+    countedCash: number;
+    expectedMomo: number;
+    /** Backend name for counted − expected. */
+    cashDifference?: number;
+    /** Older name, kept for compatibility. */
+    varianceAmount?: number;
+    note?: string;
+    driverCashPayouts?: number;
+    driverCashAdvances?: number;
+    closedAt?: number;
+    closedByName?: string;
+    /** Corrections added after the day was closed. */
+    adjustments?: Array<{ amount: number; reason: string; at?: number; byName?: string }>;
+}
+
+/** GET /counter-cash-movements: everything through the drawer for a day (handoff L + M7). */
+export interface CashMovements {
+    date: string;
+    closed?: boolean;
+    collections: CounterCollection[];
+    driverCashPayouts: Array<{ id: string; receiptNo?: string; driverName?: string; netAmount: number; paidAt?: number; paidByName?: string }>;
+    driverCashAdvances: Array<{ id: string; driverId?: string; amount: number; reason?: string; createdAt?: number; createdByName?: string }>;
+    totals: {
+        count: number; due: number; received: number; counterCash: number; momo: number; shortOver: number;
+        driverCashPayouts: number; driverCashAdvances: number; expectedCash: number; expectedMomo: number;
+    };
+}
 
 const API_BASE_URL_FRONTDESK = API_ENDPOINTS.FRONTDESK;
 
@@ -11,6 +44,7 @@ interface ParcelRequest {
     receiverName?: string;
     receiverAddress?: string;
     recieverPhoneNumber?: string;
+    alternativePhoneNumber?: string;
     parcelDescription?: string;
 
     // Station / driver intake info
@@ -39,6 +73,12 @@ interface ParcelRequest {
     inboudPayed?: boolean;
     shelfId?: string;
 
+    // Images (base64 strings)
+    images?: string[];
+
+    // Weight
+    parcelWeight?: number;
+
     // Parcel typing
     typeofParcel?: "PARCEL" | "ONLINE" | "PICKUP";
 
@@ -56,6 +96,20 @@ interface ParcelRequest {
     riderId?: string;
     itemCost?: number;
     itemOwnerPaid?: boolean;
+
+    // Pinned delivery location (home delivery). New backend fields: see docs/BACKEND_HANDOFF.md
+    receiverLatitude?: number;
+    receiverLongitude?: number;
+    receiverLocationName?: string;
+    receiverPlaceId?: string;
+    receiverLocationSource?: "SEARCH" | "MAP_PIN";
+
+    // Pinned pickup location for pickup requests (proposed, handoff Part A5).
+    pickupLatitude?: number;
+    pickupLongitude?: number;
+    pickupLocationName?: string;
+    pickupPlaceId?: string;
+    pickupLocationSource?: "SEARCH" | "MAP_PIN";
 }
 
 interface ParcelUpdateRequest {
@@ -64,6 +118,9 @@ interface ParcelUpdateRequest {
     vehicleNumber?: string;
     senderPhoneNumber?: string;
     senderName?: string;
+    receiverName?: string;
+    recieverPhoneNumber?: string;
+    alternativePhoneNumber?: string;
     receiverAddress?: string;
     parcelDescription?: string;
     inboundCost?: number;
@@ -78,6 +135,14 @@ interface ParcelUpdateRequest {
     fragile?: boolean;
     hasCalled?: boolean;
     homeDelivery?: boolean;
+    images?: string[];
+    parcelWeight?: number;
+    // Pinned delivery location; null clears it (docs/BACKEND_HANDOFF.md, Part A2)
+    receiverLatitude?: number | null;
+    receiverLongitude?: number | null;
+    receiverLocationName?: string | null;
+    receiverPlaceId?: string | null;
+    receiverLocationSource?: "SEARCH" | "MAP_PIN" | null;
 }
 
 interface ParcelResponse {
@@ -119,6 +184,10 @@ interface ParcelResponse {
     typeofParcel?: "PARCEL" | "ONLINE" | "PICKUP";
     returnCount?: number;
     riderId?: string;
+    images?: string[];
+    imageUrls?: string[];
+    barCode?: string;
+    parcelWeight?: number;
     // NEW: optional rider info when parcel is assigned to a rider
     riderInfo?: {
         riderId: string;
@@ -131,6 +200,12 @@ interface ParcelResponse {
     followUpAt?: number;
     deliveryDate?: number;
     officeName?: string;
+    // Pinned delivery location (new backend fields); null when cleared
+    receiverLatitude?: number | null;
+    receiverLongitude?: number | null;
+    receiverLocationName?: string | null;
+    receiverPlaceId?: string | null;
+    receiverLocationSource?: "SEARCH" | "MAP_PIN" | null;
 }
 
 interface PageParcelResponse {
@@ -143,6 +218,22 @@ interface PageParcelResponse {
     number: number;
     numberOfElements: number;
     empty: boolean;
+}
+
+/** Planned route sent with an assignment and returned on it (docs/BACKEND_HANDOFF.md Part F). */
+export interface AssignmentRoutePlan {
+    method: "GOOGLE" | "ESTIMATE";
+    /** Parcel ids in visiting order (pinned ones only). */
+    stopOrder: string[];
+    totalKm: number;
+    totalMinutes: number;
+    legs: Array<{ from: string; to: string; km: number; minutes: number }>;
+    /** Route line in Google's encoded polyline format. */
+    encodedPath: string;
+    startLatitude?: number;
+    startLongitude?: number;
+    edited: boolean;
+    plannedAt: number;
 }
 
 interface DeliveryAssignmentRequest {
@@ -187,6 +278,7 @@ interface ParcelSearchFilters {
     isParcelAssigned?: boolean;
     driverId?: string;
     hasCalled?: string;
+    search?: string;
     limit?: string;
     page?: string;
 }
@@ -209,6 +301,18 @@ interface Address {
     cost: number;
 }
 
+/** Normalize raw API parcel object to match ParcelResponse field names */
+const normalizeParcel = (p: any): any => ({
+    ...p,
+    pod: p.pod ?? p.POD ?? false,
+    itemCost: p.itemCost ?? p.ItemCost ?? 0,
+});
+
+const normalizePage = (data: any) => ({
+    ...data,
+    content: (data?.content || []).map(normalizeParcel),
+});
+
 class FrontdeskService {
     private apiClient: AxiosInstance;
 
@@ -217,6 +321,7 @@ class FrontdeskService {
             baseURL: API_BASE_URL_FRONTDESK,
             headers: {
                 'Content-Type': 'application/json',
+                'ngrok-skip-browser-warning': 'true',
             },
         });
 
@@ -360,6 +465,9 @@ class FrontdeskService {
             if (filters.hasCalled) {
                 params.append('hasCalled', filters.hasCalled);
             }
+            if (filters.search) {
+                params.append('search', filters.search);
+            }
             if (filters.limit) {
                 params.append('limit', filters.limit);
             }
@@ -374,7 +482,7 @@ class FrontdeskService {
             return {
                 success: true,
                 message: 'Parcels retrieved successfully',
-                data: response.data,
+                data: normalizePage(response.data),
             };
         } catch (error: any) {
             console.error('Search parcels error:', error);
@@ -463,11 +571,16 @@ class FrontdeskService {
     /**
      * Assign parcels to a rider
      */
-    async assignParcelsToRider(riderId: string, parcelIds: string[]): Promise<ApiResponse> {
+    /**
+     * Assign parcels to a rider. `parcelIds` are in planned stop order; `routePlan` is the plan
+     * the manager confirmed (new backend field, docs/BACKEND_HANDOFF.md Part F).
+     */
+    async assignParcelsToRider(riderId: string, parcelIds: string[], routePlan?: AssignmentRoutePlan): Promise<ApiResponse> {
         try {
             const response = await this.apiClient.post<{ message: string }>('/assign-parcels', {
                 riderId,
                 parcelIds,
+                ...(routePlan ? { routePlan } : {}),
             });
             return {
                 success: true,
@@ -478,6 +591,41 @@ class FrontdeskService {
             return {
                 success: false,
                 message: error.response?.data?.message || 'Failed to assign parcels. Please try again.',
+            };
+        }
+    }
+
+    /**
+     * Manager: set the pickup-request charge for their own station.
+     * Proposed endpoint PUT /api-frontdesk/office/pickup-charge (handoff Part J).
+     */
+    async updateStationPickupCharge(enabled: boolean, amount: number | null, driverPayPolicy?: "ON_COLLECTION" | "ON_ARRIVAL"): Promise<ApiResponse> {
+        try {
+            await this.apiClient.put('/office/pickup-charge', { pickupChargeEnabled: enabled, pickupChargeAmount: amount, ...(driverPayPolicy ? { driverPayPolicy } : {}) });
+            return { success: true, message: 'Pickup charge saved' };
+        } catch (error: any) {
+            return { success: false, message: error.response?.data?.message || 'Failed to save the pickup charge.' };
+        }
+    }
+
+    /**
+     * Remove parcel from home delivery list (set homeDelivery to false)
+     * Endpoint: PUT /parcel/:parcelId
+     */
+    async removeParcelAssignment(parcelId: string): Promise<ApiResponse> {
+        try {
+            const response = await this.apiClient.put<ParcelResponse>(`/parcel/${parcelId}`, {
+                homeDelivery: false
+            });
+            return {
+                success: true,
+                message: 'Parcel removed from home delivery list successfully',
+            };
+        } catch (error: any) {
+            console.error('Remove parcel from home delivery error:', error);
+            return {
+                success: false,
+                message: error.response?.data?.message || 'Failed to remove parcel from home delivery. Please try again.',
             };
         }
     }
@@ -544,10 +692,63 @@ class FrontdeskService {
     }
 
     /**
+     * Get active delivery for a specific parcel
+     * Endpoint: GET /parcel-assignment (filtered by parcelId)
+     */
+    async getActiveDeliveryForParcel(parcelId: string): Promise<ApiResponse> {
+        try {
+            const response = await this.apiClient.get<any>(`/parcel-assignment?parcelId=${parcelId}`);
+
+            // Find the active delivery assignment for this parcel
+            const assignments = response.data?.content || [];
+            const activeDelivery = assignments.find((a: any) =>
+                a.parcel?.parcelId === parcelId &&
+                ['ASSIGNED', 'ACCEPTED', 'PICKED_UP'].includes(a.status)
+            );
+
+            return {
+                success: true,
+                message: 'Active delivery retrieved successfully',
+                data: activeDelivery || null,
+            };
+        } catch (error: any) {
+            console.error('Get active delivery error:', error);
+            return {
+                success: false,
+                message: error.response?.data?.message || 'Failed to retrieve active delivery.',
+                data: null,
+            };
+        }
+    }
+
+    /**
      * Get all parcel assignments (paginated)
      * Endpoint: GET /parcel-assignment
      * Now returns assignments with parcels array
      */
+    /**
+     * Every assignment still out with a rider (ASSIGNED, ACCEPTED, PICKED_UP), all pages.
+     * GET /parcel-assignment filters by status, so finished history isn't downloaded.
+     */
+    async getActiveAssignments(): Promise<ApiResponse & { data?: any[] }> {
+        try {
+            const statuses = ['ASSIGNED', 'ACCEPTED', 'PICKED_UP'];
+            const lists = await Promise.all(statuses.map(async (status) => {
+                const all: any[] = [];
+                for (let page = 0; page < 50; page++) {
+                    const r = await this.apiClient.get<any>(`/parcel-assignment?status=${status}&page=${page}&size=200`);
+                    const content = r.data?.content ?? (Array.isArray(r.data) ? r.data : []);
+                    all.push(...content);
+                    if (r.data?.last !== false || content.length === 0) break;
+                }
+                return all;
+            }));
+            return { success: true, message: 'OK', data: lists.flat() };
+        } catch (error: any) {
+            return { success: false, message: error.response?.data?.message || 'Failed to load active deliveries.' };
+        }
+    }
+
     async getParcelAssignments(page: number = 0, size: number = 200): Promise<ApiResponse> {
         try {
             const params = new URLSearchParams();
@@ -622,13 +823,30 @@ class FrontdeskService {
         assignmentId: string;
         reconciledAt: number | string;
         payedAmount: number | string;
+        /** Proposed (handoff Part K): what the system expected, the total difference and per-parcel lines. */
+        expectedAmount?: number;
+        varianceAmount?: number;
+        lines?: Array<{ parcelId: string; systemAmount: number; collectedAmount: number; variance: number; varianceReason?: string; varianceNote?: string }>;
     }>): Promise<ApiResponse> {
         try {
-            // Convert to format expected by API (strings for payedAmount and reconciledAt)
+            if (API_V2) {
+                // Updated backend: ReconciliationBatchRequest { items: [...] } with numbers.
+                const items = reconciliationData.map(item => ({
+                    assignmentId: item.assignmentId,
+                    reconciledAt: Number(item.reconciledAt),
+                    payedAmount: Number(item.payedAmount),
+                    ...(item.lines ? { expectedAmount: item.expectedAmount, varianceAmount: item.varianceAmount, lines: item.lines } : {}),
+                }));
+                const response = await this.apiClient.post<{ message: string }>('/reconcilation-parcels', { items });
+                return { success: true, message: response.data?.message || 'Reconciliation completed successfully' };
+            }
+
+            // Current backend: strings for payedAmount and reconciledAt
             const formattedData = reconciliationData.map(item => ({
                 assignmentId: item.assignmentId,
                 reconciledAt: String(item.reconciledAt),
                 payedAmount: String(item.payedAmount),
+                ...(item.lines ? { expectedAmount: item.expectedAmount, varianceAmount: item.varianceAmount, lines: item.lines } : {}),
             }));
 
             // If only one item, send as single object (matching Postman format)
@@ -758,6 +976,203 @@ class FrontdeskService {
     }
 
     /**
+     * Get unpaid driver assignments (for Driver Tracker page)
+     * Endpoint: GET /driver-assignments/unpaid
+     */
+    async getUnpaidDriverAssignments(page: number = 0, size: number = 10000): Promise<ApiResponse> {
+        try {
+            const params = new URLSearchParams();
+            params.append('page', page.toString());
+            params.append('size', size.toString());
+
+            const response = await this.apiClient.get<any>(`/driver-assignments/unpaid?${params.toString()}`);
+
+            return {
+                success: true,
+                message: 'Unpaid driver assignments retrieved successfully',
+                data: {
+                    content: response.data?.content || [],
+                    totalElements: response.data?.totalElements || 0,
+                    totalPages: response.data?.totalPages || 0,
+                    number: response.data?.number || page,
+                    size: response.data?.size || size,
+                },
+            };
+        } catch (error: any) {
+            console.error('Get unpaid driver assignments error:', error);
+            return {
+                success: false,
+                message: error.response?.data?.message || 'Failed to retrieve unpaid driver assignments.',
+                data: {
+                    content: [],
+                    totalElements: 0,
+                    totalPages: 0,
+                    number: page,
+                    size: size,
+                },
+            };
+        }
+    }
+
+    /**
+     * Fetch unpaid driver assignments across multiple API pages (backend often caps at ~2000/page).
+     */
+    async getUnpaidDriverAssignmentsUpTo(
+        maxRecords: number = 10000,
+        requestPageSize: number = 2000,
+    ): Promise<ApiResponse> {
+        const all: unknown[] = [];
+        let page = 0;
+        let totalElements = 0;
+        let totalPages = 1;
+        let pagesFetched = 0;
+
+        while (page < totalPages && all.length < maxRecords) {
+            const size = Math.min(requestPageSize, maxRecords - all.length);
+            const result = await this.getUnpaidDriverAssignments(page, size);
+            pagesFetched++;
+
+            if (!result.success) {
+                if (all.length > 0) {
+                    return {
+                        success: true,
+                        message: 'Partial unpaid driver assignments retrieved',
+                        data: {
+                            content: all,
+                            totalElements,
+                            totalPages: 1,
+                            number: 0,
+                            size: all.length,
+                            pagesFetched,
+                        },
+                    };
+                }
+                return result;
+            }
+
+            const batch = result.data?.content || [];
+            totalElements = result.data?.totalElements ?? totalElements;
+            totalPages = result.data?.totalPages ?? 1;
+            all.push(...batch);
+
+            if (batch.length === 0) break;
+            page++;
+        }
+
+        return {
+            success: true,
+            message: 'Unpaid driver assignments retrieved successfully',
+            data: {
+                content: all,
+                totalElements,
+                totalPages: 1,
+                number: 0,
+                size: all.length,
+                pagesFetched,
+            },
+        };
+    }
+
+    /**
+     * Pay driver assignments (mark as paid)
+     * Endpoint: PUT /driver-assignments/pay (PUT per the backend spec)
+     * Body: array of assignment IDs
+     */
+    async payDriverAssignments(assignmentIds: string[]): Promise<ApiResponse> {
+        try {
+            const response = await this.apiClient.put<{ message: string }>('/driver-assignments/pay', assignmentIds);
+            return {
+                success: true,
+                message: response.data.message || 'Driver assignments marked as paid successfully',
+            };
+        } catch (error: any) {
+            console.error('Pay driver assignments error:', error);
+            return {
+                success: false,
+                message: error.response?.data?.message || 'Failed to mark driver assignments as paid.',
+            };
+        }
+    }
+
+    /**
+     * Mark a parcel as picked up
+     * POST /api-frontdesk/parcel/picked-up
+     */
+    /**
+     * POST /parcel/picked-up. `payment` (what the customer paid at the counter) is a proposed
+     * addition to PickedUpRequest, handoff Part L; older backends ignore it.
+     */
+    async markParcelPickedUp(
+        parcelId: string,
+        whoPickedUpName?: string,
+        whoPickedUpTelephoneNumber?: string,
+        payment?: CounterPayment,
+    ): Promise<ApiResponse> {
+        try {
+            const body: Record<string, unknown> = { parcelId };
+            if (whoPickedUpName) body.whoPickedUpName = whoPickedUpName;
+            if (whoPickedUpTelephoneNumber) body.whoPickedUpTelephoneNumber = whoPickedUpTelephoneNumber;
+            if (payment) Object.assign(body, payment);
+            const response = await this.apiClient.post('/parcel/picked-up', body);
+            return { success: true, message: 'Parcel marked as picked up', data: response.data };
+        } catch (error: any) {
+            return { success: false, message: error.response?.data?.message || 'Failed to mark parcel as picked up.' };
+        }
+    }
+
+
+    /** Counter pickups and payments for one day at the caller's station (proposed, handoff Part L). */
+    async getCounterCollections(date: string): Promise<ApiResponse & { data?: CounterCollection[] }> {
+        try {
+            const response = await this.apiClient.get<CounterCollection[]>(`/counter-collections?date=${encodeURIComponent(date)}`);
+            return { success: true, message: 'OK', data: Array.isArray(response.data) ? response.data : [] };
+        } catch (error: any) {
+            return { success: false, message: error.response?.data?.message || 'Failed to load counter collections.' };
+        }
+    }
+
+    /** Counter takings and driver cash out for one day (backend-test). */
+    async getCashMovements(date: string): Promise<ApiResponse & { data?: CashMovements }> {
+        try {
+            const response = await this.apiClient.get<CashMovements>(`/counter-cash-movements?date=${encodeURIComponent(date)}`);
+            return { success: true, message: 'OK', data: response.data };
+        } catch (error: any) {
+            return { success: false, message: error.response?.data?.message || 'Failed to load the day\'s cash movements.' };
+        }
+    }
+
+    /** Correct a closed day: closed days are never edited, a correction is appended (manager). */
+    async addCashUpCorrection(body: { date: string; amount: number; reason: string }): Promise<ApiResponse> {
+        try {
+            const response = await this.apiClient.post('/counter-cashup/adjustments', body);
+            return { success: true, message: 'Correction saved', data: response.data };
+        } catch (error: any) {
+            return { success: false, message: error.response?.data?.message || 'Failed to save the correction.' };
+        }
+    }
+
+    /** Close the day's counter cash-up (proposed, handoff Part L). */
+    async submitCashUp(body: { date: string; expectedCash: number; countedCash: number; expectedMomo: number; varianceAmount?: number; note?: string }): Promise<ApiResponse> {
+        try {
+            const response = await this.apiClient.post('/counter-cashup', body);
+            return { success: true, message: response.data?.message || 'Cash-up saved', data: response.data };
+        } catch (error: any) {
+            return { success: false, message: error.response?.data?.message || 'Failed to save the cash-up.' };
+        }
+    }
+
+    /** The saved cash-up for a day, if any (proposed, handoff Part L). */
+    async getCashUp(date: string): Promise<ApiResponse & { data?: CashUpRecord | null }> {
+        try {
+            const response = await this.apiClient.get<CashUpRecord>(`/counter-cashup?date=${encodeURIComponent(date)}`);
+            return { success: true, message: 'OK', data: response.data ?? null };
+        } catch (error: any) {
+            if (error.response?.status === 404) return { success: true, message: 'Not closed yet', data: null };
+            return { success: false, message: error.response?.data?.message || 'Failed to load the cash-up.' };
+        }
+    }
+
+    /**
      * Get addresses stored for the current office.
      * Endpoint: GET /addresses
      * Optional query: name (filter by address name).
@@ -807,6 +1222,8 @@ class FrontdeskService {
         }
     }
 }
+
+
 
 export default new FrontdeskService();
 export type {

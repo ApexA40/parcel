@@ -29,3 +29,14 @@ dist-ssr
 .env.*.local
 .vercel
 .env*.local
+
+# Android builds
+*.apk
+*.aab
+
+# Playwright
+test-results/
+playwright-report/
+
+# Docs
+docs/

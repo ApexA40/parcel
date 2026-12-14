@@ -1,16 +1,23 @@
-import { useState, useMemo, useEffect } from "react";
-import { SearchIcon, FilterIcon, Download, X, Edit, Loader, Eye } from "lucide-react";
+import { useState, useMemo, useEffect, useRef, useCallback } from "react";
+import { SearchIcon, FilterIcon, Download, X, Edit, Loader, Eye, Home, MoreHorizontal, ChevronDown, PrinterIcon, ChevronLeft, ChevronRight, MapPin } from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
+import Barcode from "react-barcode";
 import { Card, CardContent } from "../../components/ui/card";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Badge } from "../../components/ui/badge";
 import { useStation } from "../../contexts/StationContext";
 import { useShelf } from "../../contexts/ShelfContext";
-import { formatPhoneNumber, phoneMatchesSearch } from "../../utils/dataHelpers";
+import { formatPhoneNumber } from "../../utils/dataHelpers";
 import frontdeskService, { ParcelResponse } from "../../services/frontdeskService";
 import { useToast } from "../../components/ui/toast";
 import authService from "../../services/authService";
 import { useFrontdeskParcel } from "../../contexts/FrontdeskParcelContext";
+import {
+    DeliveryLocationPicker, type DeliveryLocation, locationFromParcel, locationToUpdate, sameLocation,
+} from "../../components/DeliveryLocationPicker";
+import { PrintLabelModal } from "../../components/PrintLabelModal";
+import { CounterPickupModal } from "../../components/CounterPickupModal";
 
 export const ParcelSearch = (): JSX.Element => {
     const { currentStation, currentUser, userRole } = useStation();
@@ -27,20 +34,50 @@ export const ParcelSearch = (): JSX.Element => {
     } = useFrontdeskParcel();
     const [searchParams, setSearchParams] = useState({
         recipientName: "",
-        phoneNumber: "",
-        parcelId: "",
         status: "",
         startDate: "",
         endDate: "",
         shelfLocation: "",
-        driverName: "",
     });
     const [generalSearch, setGeneralSearch] = useState("");
+    const [debouncedGeneralSearch, setDebouncedGeneralSearch] = useState("");
     const [showFilters, setShowFilters] = useState(false);
     const [selectedParcel, setSelectedParcel] = useState<ParcelResponse | null>(null);
     const [editingShelf, setEditingShelf] = useState(false);
     const [newShelfLocation, setNewShelfLocation] = useState("");
-    const [markPickupLoading, setMarkPickupLoading] = useState(false);
+    const [showPickupModal, setShowPickupModal] = useState(false);
+    const [pickupParcel, setPickupParcel] = useState<ParcelResponse | null>(null);
+    const [requestDelivery, setRequestDelivery] = useState(false);
+    const [deliveryAddress, setDeliveryAddress] = useState("");
+    const [deliveryCostInput, setDeliveryCostInput] = useState("");
+    const [savingDelivery, setSavingDelivery] = useState(false);
+    // Delivery pin: used by "Request Home Delivery" and the "Set/Change delivery pin" action.
+    const [deliveryPin, setDeliveryPin] = useState<DeliveryLocation | null>(null);
+    const [pinMapAvailable, setPinMapAvailable] = useState(true);
+    const [editingPin, setEditingPin] = useState(false);
+    const [savingPin, setSavingPin] = useState(false);
+    const [showActionMenu, setShowActionMenu] = useState(false);
+    const [activeDelivery, setActiveDelivery] = useState<any>(null);
+    const [activeDeliveryLoading, setActiveDeliveryLoading] = useState(false);
+    const [showPrintPreview, setShowPrintPreview] = useState(false);
+    const [checkedParcels, setCheckedParcels] = useState<Set<string>>(new Set());
+    const actionMenuRef = useRef<HTMLDivElement>(null);
+    const printRef = useRef<HTMLDivElement>(null);
+
+    const handlePrint = () => {
+        if (!printRef.current) return;
+        window.print();
+    };
+
+    useEffect(() => {
+        const handleClickOutside = (e: MouseEvent) => {
+            if (actionMenuRef.current && !actionMenuRef.current.contains(e.target as Node)) {
+                setShowActionMenu(false);
+            }
+        };
+        document.addEventListener("mousedown", handleClickOutside);
+        return () => document.removeEventListener("mousedown", handleClickOutside);
+    }, []);
 
     // NEW helper: determine human status label including pickup/hasCalled
     const getStatusLabel = (p: ParcelResponse): string => {
@@ -61,10 +98,11 @@ export const ParcelSearch = (): JSX.Element => {
         return new Date(y, m - 1, d);
     };
 
-    // Load parcels on mount - only show loading UI if no cache exists
+    // Load parcels on mount - skip if context already has data cached
     useEffect(() => {
-        const hasCache = parcels.length > 0;
-        loadParcelsIfNeeded({}, pagination.page, pagination.size, !hasCache);
+        if (parcels.length === 0) {
+            loadParcelsIfNeeded({}, 0, 200, true);
+        }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
@@ -89,91 +127,76 @@ export const ParcelSearch = (): JSX.Element => {
         }
     }, [currentStation, userRole, loadShelves]);
 
-    // Filter parcels based on search parameters (client-side filtering)
+    // Debounce the general search box before deciding whether to hit the server
+    useEffect(() => {
+        const timer = setTimeout(() => setDebouncedGeneralSearch(generalSearch), 700);
+        return () => clearTimeout(timer);
+    }, [generalSearch]);
+
+    // Server-side search: send the debounced query to the backend via the `search` param
+    // which does a contains match on receiver name, parcel ID, phone, etc.
+    // Falls back to showing all parcels when the search is cleared.
+    // Requires at least 2 characters to avoid hammering the backend on every keystroke.
+    useEffect(() => {
+        const raw = debouncedGeneralSearch.trim();
+        // Normalize phone numbers before sending to server:
+        // "0531656697" or "531656697" → "+233531656697"
+        const looksLikePhone = /^[0-9+\s]+$/.test(raw) && raw.replace(/\D/g, "").length >= 7;
+        let query = raw;
+        if (looksLikePhone) {
+            const digits = raw.replace(/\D/g, "");
+            if (digits.startsWith("0")) {
+                query = "+233" + digits.substring(1);
+            } else if (digits.startsWith("233")) {
+                query = "+" + digits;
+            } else if (!raw.startsWith("+")) {
+                query = "+233" + digits;
+            }
+        }
+        if (query.length >= 2) {
+            loadParcelsIfNeeded({ search: query }, 0, 200, true);
+        } else if (query.length === 0) {
+            loadParcelsIfNeeded({}, 0, 200, true);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [debouncedGeneralSearch]);
+
+    // Client-side filtering applied on top of whatever parcels the server returned.
     const filteredParcels = useMemo(() => {
         let filtered = [...parcels];
 
-        // General search (searches across multiple fields with OR logic)
-        if (generalSearch.trim()) {
-            const searchTerm = generalSearch.trim().toLowerCase();
-            filtered = filtered.filter((p) => {
-                // Check parcel ID
-                if (p.parcelId?.toLowerCase().includes(searchTerm)) return true;
-
-                // Check recipient name
-                if (p.receiverName?.toLowerCase().includes(searchTerm)) return true;
-
-                // Check sender name
-                if (p.senderName?.toLowerCase().includes(searchTerm)) return true;
-
-                // Check phone numbers (handles various formats)
-                if (phoneMatchesSearch(p.recieverPhoneNumber, searchTerm)) return true;
-                if (phoneMatchesSearch(p.senderPhoneNumber, searchTerm)) return true;
-                if (phoneMatchesSearch(p.driverPhoneNumber, searchTerm)) return true;
-
-                // Check driver name
-                if (p.driverName?.toLowerCase().includes(searchTerm)) return true;
-
-                // Check parcel description
-                if (p.parcelDescription?.toLowerCase().includes(searchTerm)) return true;
-
-                return false;
-            });
-        }
-
-        // Specific filters (work together with AND logic)
-        // Filter by parcel ID (only if not using general search)
-        if (!generalSearch.trim() && searchParams.parcelId) {
-            const searchTerm = searchParams.parcelId.toLowerCase();
-            filtered = filtered.filter((p) =>
-                p.parcelId?.toLowerCase().includes(searchTerm)
-            );
-        }
-
-        // Filter by recipient name (only if not using general search)
-        if (!generalSearch.trim() && searchParams.recipientName) {
-            const searchTerm = searchParams.recipientName.toLowerCase();
-            filtered = filtered.filter((p) =>
-                p.receiverName?.toLowerCase().includes(searchTerm)
-            );
-        }
-
-        // Filter by phone number - handles various formats (only if not using general search)
-        if (!generalSearch.trim() && searchParams.phoneNumber) {
-            const searchTerm = searchParams.phoneNumber.trim();
-            filtered = filtered.filter((p) =>
-                phoneMatchesSearch(p.recieverPhoneNumber, searchTerm) ||
-                phoneMatchesSearch(p.senderPhoneNumber, searchTerm) ||
-                phoneMatchesSearch(p.driverPhoneNumber, searchTerm)
-            );
-        }
-
-        // Filter by shelf location
-        if (searchParams.shelfLocation) {
-            filtered = filtered.filter((p) =>
-                (p.shelfName || p.shelfNumber) === searchParams.shelfLocation
-            );
-        }
-
-        // Filter by status
         if (searchParams.status) {
             filtered = filtered.filter((p) => {
                 if (searchParams.status === "delivered") return p.delivered;
-                if (searchParams.status === "assigned") return p.parcelAssigned;
+                if (searchParams.status === "pickedUp") return p.pickedUp && !p.delivered;
                 if (searchParams.status === "pod") return p.pod;
-                if (searchParams.status === "registered") return !p.delivered && !p.parcelAssigned && !p.pod;
+                if (searchParams.status === "assigned") return p.parcelAssigned && !p.pod && !p.pickedUp && !p.delivered;
+                if (searchParams.status === "called") return p.hasCalled && !p.parcelAssigned && !p.pod && !p.pickedUp && !p.delivered;
+                if (searchParams.status === "registered") return !p.delivered && !p.pickedUp && !p.pod && !p.parcelAssigned && !p.hasCalled;
                 return true;
             });
         }
 
-        // NEW: Filter by createdAt using startDate and endDate (YYYY-MM-DD inputs)
+        if (searchParams.shelfLocation) {
+            filtered = filtered.filter((p) =>
+                p.shelfName === searchParams.shelfLocation || p.shelfNumber === searchParams.shelfLocation
+            );
+        }
+
+        if (searchParams.recipientName) {
+            const term = searchParams.recipientName.toLowerCase();
+            filtered = filtered.filter((p) =>
+                p.receiverName?.toLowerCase().includes(term)
+            );
+        }
+
         if (searchParams.startDate) {
             const start = parseDateInput(searchParams.startDate);
             if (start) {
-                const startMs = new Date(start).setHours(0, 0, 0, 0);
+                const startMs = start.setHours(0, 0, 0, 0);
                 filtered = filtered.filter((p) => {
-                    const created = typeof p.createdAt === "number" ? p.createdAt : Number(p.createdAt || 0);
-                    return created && created >= startMs;
+                    const ts = p.createdAt ?? p.registeredDate;
+                    return ts && Number(ts) >= startMs;
                 });
             }
         }
@@ -181,28 +204,26 @@ export const ParcelSearch = (): JSX.Element => {
         if (searchParams.endDate) {
             const end = parseDateInput(searchParams.endDate);
             if (end) {
-                const endMs = new Date(end).setHours(23, 59, 59, 999);
+                const endMs = end.setHours(23, 59, 59, 999);
                 filtered = filtered.filter((p) => {
-                    const created = typeof p.createdAt === "number" ? p.createdAt : Number(p.createdAt || 0);
-                    return created && created <= endMs;
+                    const ts = p.createdAt ?? p.registeredDate;
+                    return ts && Number(ts) <= endMs;
                 });
             }
         }
 
         return filtered;
-    }, [parcels, searchParams, generalSearch]);
+    }, [parcels, searchParams]);
 
     const handleClearFilters = () => {
         setGeneralSearch("");
+        setDebouncedGeneralSearch("");
         setSearchParams({
             recipientName: "",
-            phoneNumber: "",
-            parcelId: "",
             status: "",
             startDate: "",
             endDate: "",
             shelfLocation: "",
-            driverName: "",
         });
     };
 
@@ -221,7 +242,7 @@ export const ParcelSearch = (): JSX.Element => {
             if (response.success) {
                 showToast("Shelf location updated successfully", "success");
                 // Refresh parcels
-                await refreshParcels({}, pagination.page, pagination.size);
+                await refreshParcels();
                 setEditingShelf(false);
                 setSelectedParcel(null);
             } else {
@@ -233,31 +254,64 @@ export const ParcelSearch = (): JSX.Element => {
         }
     };
 
-    const handleMarkPickedUp = async () => {
+    const handleRequestDelivery = async () => {
         if (!selectedParcel) return;
-        setMarkPickupLoading(true);
+        if (!deliveryAddress.trim()) {
+            showToast("Please enter a delivery address", "warning");
+            return;
+        }
+        if (pinMapAvailable && !deliveryPin) {
+            showToast("Choose the delivery location: search a landmark or pin it on the map", "warning");
+            return;
+        }
+        setSavingDelivery(true);
         try {
-            const parcelId = selectedParcel.parcelId;
-            const response = await frontdeskService.updateParcel(parcelId, {
+            const response = await frontdeskService.updateParcel(selectedParcel.parcelId, {
+                homeDelivery: true,
                 hasCalled: true,
-                pickedUp: true,
+                receiverAddress: deliveryAddress.trim(),
+                deliveryCost: parseFloat(deliveryCostInput) || 0,
+                ...(deliveryPin ? locationToUpdate(deliveryPin) : {}),
             });
-
             if (response.success) {
-                showToast("Parcel marked as picked up", "success");
-
-                // Refresh parcels and update selectedParcel with fresh data if available
-                await refreshParcels({}, pagination.page, pagination.size);
-                const refreshed = parcels.find((p) => p.parcelId === parcelId) || null;
-                setSelectedParcel(refreshed);
+                showToast("Home delivery requested successfully", "success");
+                setRequestDelivery(false);
+                setDeliveryAddress("");
+                setDeliveryCostInput("");
+                setDeliveryPin(null);
+                await refreshParcels();
+                setSelectedParcel(null);
             } else {
-                showToast(response.message || "Failed to update parcel status", "error");
+                showToast(response.message || "Failed to request delivery", "error");
             }
-        } catch (error) {
-            console.error("Failed to mark parcel picked up:", error);
-            showToast("Failed to update parcel. Please try again.", "error");
+        } catch {
+            showToast("Failed to request delivery", "error");
         } finally {
-            setMarkPickupLoading(false);
+            setSavingDelivery(false);
+        }
+    };
+
+    const handleSavePin = async () => {
+        if (!selectedParcel) return;
+        const before = locationFromParcel(selectedParcel);
+        if (sameLocation(before, deliveryPin)) { setEditingPin(false); return; }
+        setSavingPin(true);
+        try {
+            const update = locationToUpdate(deliveryPin);
+            const response = await frontdeskService.updateParcel(selectedParcel.parcelId, update);
+            if (response.success) {
+                showToast(deliveryPin ? "Delivery pin saved" : "Delivery pin removed", "success");
+                // Keep the details open, showing the new pin.
+                setSelectedParcel({ ...selectedParcel, ...update });
+                setEditingPin(false);
+                await refreshParcels({}, pagination.page, pagination.size);
+            } else {
+                showToast(response.message || "Failed to save the delivery pin", "error");
+            }
+        } catch {
+            showToast("Failed to save the delivery pin", "error");
+        } finally {
+            setSavingPin(false);
         }
     };
 
@@ -302,9 +356,9 @@ export const ParcelSearch = (): JSX.Element => {
     const uniqueShelves = [...new Set(parcels.map((p: ParcelResponse) => p.shelfName || p.shelfNumber).filter(Boolean))].sort() as string[];
 
     return (
-        <div className="w-full">
-            <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-                <main className="flex-1 space-y-6">
+        <div className="flex flex-col px-4 py-4 sm:px-6 lg:px-8" style={{ height: "calc(100vh - 64px)" }}>
+            <div className="mx-auto w-full max-w-7xl flex flex-col flex-1 min-h-0 gap-4">
+                <div className="shrink-0">
                     {/* Header */}
                     {/* <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                         <div>
@@ -335,8 +389,11 @@ export const ParcelSearch = (): JSX.Element => {
                                         onChange={(e) => {
                                             setGeneralSearch(e.target.value);
                                         }}
-                                        className="pl-10 border border-[#d1d1d1]"
+                                        className="pl-10 pr-8 border border-[#d1d1d1]"
                                     />
+                                    {loading && generalSearch.trim() && (
+                                        <Loader className="absolute right-3 top-3 w-4 h-4 text-[#ea690c] animate-spin" />
+                                    )}
                                 </div>
                                 <Button
                                     onClick={() => setShowFilters(!showFilters)}
@@ -361,24 +418,6 @@ export const ParcelSearch = (): JSX.Element => {
                             {showFilters && (
                                 <div className="mt-4 pt-4 border-t border-[#d1d1d1]">
                                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                                        {/* Phone Number Filter */}
-                                        <div>
-                                            <label className="block text-sm font-semibold text-neutral-800 mb-2">
-                                                Phone Number
-                                            </label>
-                                            <Input
-                                                placeholder="+233..."
-                                                value={searchParams.phoneNumber}
-                                                onChange={(e) =>
-                                                    setSearchParams((prev) => ({
-                                                        ...prev,
-                                                        phoneNumber: e.target.value,
-                                                    }))
-                                                }
-                                                className="border border-[#d1d1d1]"
-                                            />
-                                        </div>
-
                                         {/* Status Filter */}
                                         <div>
                                             <label className="block text-sm font-semibold text-neutral-800 mb-2">
@@ -396,9 +435,11 @@ export const ParcelSearch = (): JSX.Element => {
                                             >
                                                 <option value="">All Status</option>
                                                 <option value="registered">Registered</option>
+                                                <option value="called">Called</option>
                                                 <option value="assigned">Assigned</option>
-                                                <option value="delivered">Delivered</option>
                                                 <option value="pod">POD</option>
+                                                <option value="pickedUp">Picked Up</option>
+                                                <option value="delivered">Delivered</option>
                                             </select>
                                         </div>
 
@@ -492,18 +533,26 @@ export const ParcelSearch = (): JSX.Element => {
                         </CardContent>
 
                     </Card>
+                </div>
 
-                    {/* Results Summary */}
-                    {loading ? (
-                        <div className="text-center py-8">
-                            <Loader className="w-8 h-8 text-[#ea690c] mx-auto mb-4 animate-spin" />
-                            <p className="text-sm text-neutral-700">Loading parcels...</p>
-                        </div>
-                    ) : (
-                        <>
+                {/* Results + Table */}
+                {loading ? (
+                    <div className="text-center py-8">
+                        <Loader className="w-8 h-8 text-[#ea690c] mx-auto mb-4 animate-spin" />
+                        <p className="text-sm text-neutral-700">Loading parcels...</p>
+                    </div>
+                ) : (
+                    <div className="flex flex-col flex-1 min-h-0 gap-3">
                             <div className="flex items-center justify-between text-xs text-[#5d5d5d] mb-2">
                                 <span className="flex items-center gap-2">
-                                    Showing {filteredParcels.length} of {pagination.totalElements} parcel(s)
+                                    {generalSearch.trim() ? (
+                                        <span className="inline-flex items-center gap-1.5">
+                                            {filteredParcels.length} result{filteredParcels.length === 1 ? "" : "s"} for "{generalSearch.trim()}"
+                                            {loading && <Loader className="w-4 h-4 animate-spin text-[#ea690c]" />}
+                                        </span>
+                                    ) : (
+                                        <>Showing {filteredParcels.length} of {pagination.totalElements} parcel(s)</>
+                                    )}
                                     {backgroundLoading && (
                                         <span className="inline-flex items-center gap-1.5 text-[#ea690c]">
                                             <Loader className="w-4 h-4 animate-spin" />
@@ -521,20 +570,57 @@ export const ParcelSearch = (): JSX.Element => {
                                         }}
                                         className="text-xs border border-[#d1d1d1] rounded px-2 py-1"
                                     >
+                                        <option value={200}>200</option>
+                                        <option value={500}>500</option>
                                         <option value={1000}>1000</option>
-                                        <option value={2000}>2000</option>
-                                        <option value={5000}>5000</option>
                                     </select>
                                 </div>
                             </div>
 
+                            {/* Bulk print bar */}
+                            {checkedParcels.size > 0 && (
+                                <div className="flex items-center justify-between bg-orange-50 border border-[#ea690c] rounded-lg px-4 py-2.5">
+                                    <span className="text-sm font-semibold text-[#ea690c]">{checkedParcels.size} parcel{checkedParcels.size > 1 ? 's' : ''} selected</span>
+                                    <div className="flex gap-2">
+                                        <Button
+                                            onClick={() => setShowPrintPreview(true)}
+                                            className="flex items-center gap-2 bg-[#ea690c] text-white hover:bg-[#ea690c]/90 h-8 text-xs"
+                                        >
+                                            <PrinterIcon className="w-3.5 h-3.5" />
+                                            Print {checkedParcels.size} Label{checkedParcels.size > 1 ? 's' : ''}
+                                        </Button>
+                                        <Button
+                                            onClick={() => setCheckedParcels(new Set())}
+                                            variant="outline"
+                                            className="border border-[#ea690c] text-[#ea690c] hover:bg-orange-50 h-8 text-xs"
+                                        >
+                                            Clear
+                                        </Button>
+                                    </div>
+                                </div>
+                            )}
+
                             {/* Parcels Table */}
-                            <Card className="border border-[#d1d1d1] bg-white overflow-hidden">
-                                <CardContent className="p-0">
-                                    <div className="overflow-x-auto max-h-[calc(100vh-200px)] overflow-y-auto">
+                            <Card className="border border-[#d1d1d1] bg-white overflow-hidden flex flex-col flex-1 min-h-0">
+                                <CardContent className="p-0 flex flex-col flex-1 min-h-0">
+                                    <div className="overflow-x-auto overflow-y-auto flex-1 min-h-0">
                                         <table className="w-full divide-y divide-[#d1d1d1] text-xs">
                                             <thead className="bg-gray-50 sticky top-0 z-10">
                                                 <tr>
+                                                    <th className="py-2 px-2 w-8">
+                                                        <input
+                                                            type="checkbox"
+                                                            className="w-3.5 h-3.5 accent-[#ea690c]"
+                                                            checked={filteredParcels.length > 0 && filteredParcels.every(p => checkedParcels.has(p.parcelId))}
+                                                            onChange={(e) => {
+                                                                if (e.target.checked) {
+                                                                    setCheckedParcels(new Set(filteredParcels.slice(0, 50).map(p => p.parcelId)));
+                                                                } else {
+                                                                    setCheckedParcels(new Set());
+                                                                }
+                                                            }}
+                                                        />
+                                                    </th>
                                                     <th className="py-2 px-2 text-left text-xs font-semibold text-neutral-800 uppercase tracking-wider whitespace-nowrap">
                                                         Recipient
                                                     </th>
@@ -544,20 +630,14 @@ export const ParcelSearch = (): JSX.Element => {
                                                     <th className="py-2 px-2 text-left text-xs font-semibold text-neutral-800 uppercase tracking-wider whitespace-nowrap">
                                                         Address
                                                     </th>
-
-                                                    {/* NEW: Date column */}
                                                     <th className="py-2 px-2 text-left text-xs font-semibold text-neutral-800 uppercase tracking-wider whitespace-nowrap">
                                                         Date
                                                     </th>
-
                                                     <th className="py-2 px-2 text-left text-xs font-semibold text-neutral-800 uppercase tracking-wider whitespace-nowrap">
                                                         Status
                                                     </th>
                                                     <th className="py-2 px-2 text-left text-xs font-semibold text-neutral-800 uppercase tracking-wider whitespace-nowrap">
                                                         Shelf
-                                                    </th>
-                                                    <th className="py-2 px-2 text-left text-xs font-semibold text-neutral-800 uppercase tracking-wider whitespace-nowrap">
-                                                        Driver
                                                     </th>
                                                     <th className="py-2 px-2 text-center text-xs font-semibold text-neutral-800 uppercase tracking-wider whitespace-nowrap">
                                                         Actions
@@ -567,7 +647,7 @@ export const ParcelSearch = (): JSX.Element => {
                                             <tbody className="bg-white divide-y divide-[#d1d1d1]">
                                                 {filteredParcels.length === 0 ? (
                                                     <tr>
-                                                        {/* UPDATED colSpan to account for Date column */}
+                                                        {/* UPDATED colSpan to account for checkbox column */}
                                                         <td colSpan={8} className="py-8 px-4 text-center">
                                                             <p className="text-xs text-neutral-700">No parcels found matching your search criteria.</p>
                                                         </td>
@@ -592,8 +672,28 @@ export const ParcelSearch = (): JSX.Element => {
                                                         return (
                                                             <tr
                                                                 key={parcel.parcelId}
-                                                                className={`transition-colors hover:bg-gray-50 ${index % 2 === 0 ? 'bg-white' : 'bg-gray-50/50'} align-middle`}
+                                                                className={`transition-colors hover:bg-gray-50 ${checkedParcels.has(parcel.parcelId) ? 'bg-orange-50/40' : index % 2 === 0 ? 'bg-white' : 'bg-gray-50/50'} align-middle`}
                                                             >
+                                                                <td className="py-1.5 px-2 w-8">
+                                                                    <input
+                                                                        type="checkbox"
+                                                                        className="w-3.5 h-3.5 accent-[#ea690c]"
+                                                                        checked={checkedParcels.has(parcel.parcelId)}
+                                                                        onChange={(e) => {
+                                                                            const next = new Set(checkedParcels);
+                                                                            if (e.target.checked) {
+                                                                                if (next.size >= 50) {
+                                                                                    showToast("Maximum 50 parcels can be selected at once", "warning");
+                                                                                    return;
+                                                                                }
+                                                                                next.add(parcel.parcelId);
+                                                                            } else {
+                                                                                next.delete(parcel.parcelId);
+                                                                            }
+                                                                            setCheckedParcels(next);
+                                                                        }}
+                                                                    />
+                                                                </td>
                                                                 <td className="py-1.5 px-2 whitespace-nowrap">
                                                                     <div>
                                                                         <p className="font-medium text-neutral-800 text-xs">{parcel.receiverName || "N/A"}</p>
@@ -628,33 +728,6 @@ export const ParcelSearch = (): JSX.Element => {
                                                                 <td className="py-1.5 px-2 whitespace-nowrap">
                                                                     <span className="text-neutral-700 text-xs">{parcel.shelfName || parcel.shelfNumber || "—"}</span>
                                                                 </td>
-                                                                <td className="py-1.5 px-2 whitespace-nowrap">
-                                                                    <div className="text-xs">
-                                                                        {parcel.driverName ? (
-                                                                            <>
-                                                                                <p className="text-neutral-800 font-medium text-xs">{parcel.driverName}</p>
-                                                                                {parcel.driverPhoneNumber && (
-                                                                                    <p className="text-[#5d5d5d] text-[10px]">{formatPhoneNumber(parcel.driverPhoneNumber)}</p>
-                                                                                )}
-                                                                                {parcel.vehicleNumber && (
-                                                                                    <p className="text-[#5d5d5d] text-[10px]">{parcel.vehicleNumber}</p>
-                                                                                )}
-                                                                            </>
-                                                                        ) : (
-                                                                            <span className="text-neutral-500 text-xs">—</span>
-                                                                        )}
-
-                                                                        {/* NEW: show rider info if present */}
-                                                                        {parcel.riderInfo && (
-                                                                            <div className="mt-1">
-                                                                                <p className="text-neutral-800 font-medium text-xs">Rider: {parcel.riderInfo.riderName}</p>
-                                                                                {parcel.riderInfo.riderPhoneNumber && (
-                                                                                    <p className="text-[#5d5d5d] text-[10px]">{formatPhoneNumber(parcel.riderInfo.riderPhoneNumber)}</p>
-                                                                                )}
-                                                                            </div>
-                                                                        )}
-                                                                    </div>
-                                                                </td>
                                                                 <td className="py-1.5 px-2 whitespace-nowrap text-center">
                                                                     <Button
                                                                         onClick={(e) => {
@@ -662,6 +735,13 @@ export const ParcelSearch = (): JSX.Element => {
                                                                             setSelectedParcel(parcel);
                                                                             setNewShelfLocation(parcel.shelfId || parcel.shelfNumber || "");
                                                                             setEditingShelf(false);
+                                                                            setActiveDelivery(null);
+                                                                            if (parcel.parcelAssigned) {
+                                                                                setActiveDeliveryLoading(true);
+                                                                                frontdeskService.getActiveDeliveryForParcel(parcel.parcelId)
+                                                                                    .then(res => setActiveDelivery(res.success ? res.data : null))
+                                                                                    .finally(() => setActiveDeliveryLoading(false));
+                                                                            }
                                                                         }}
                                                                         variant="outline"
                                                                         size="sm"
@@ -751,10 +831,88 @@ export const ParcelSearch = (): JSX.Element => {
                                     </div>
                                 </div>
                             )}
-                        </>
-                    )}
-                </main>
+                    </div>
+                )}
             </div>
+
+            {/* Pickup Modal: who collected and what they paid */}
+            {showPickupModal && pickupParcel && (
+                <CounterPickupModal
+                    parcel={pickupParcel}
+                    onClose={() => setShowPickupModal(false)}
+                    onDone={async () => {
+                        setShowPickupModal(false);
+                        setPickupParcel(null);
+                        await refreshParcels();
+                    }}
+                />
+            )}
+
+            {/* Request Delivery Modal */}
+            {selectedParcel && requestDelivery && (
+                <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[60] p-4">
+                    <Card className="w-full max-w-lg border border-[#d1d1d1] bg-white shadow-xl">
+                        <CardContent className="p-6">
+                            <div className="flex items-start justify-between mb-4 pb-4 border-b border-[#d1d1d1]">
+                                <div>
+                                    <h3 className="text-base font-bold text-neutral-800">Request Home Delivery</h3>
+                                    <p className="text-xs text-[#5d5d5d] mt-0.5">{selectedParcel.receiverName || selectedParcel.parcelId}</p>
+                                </div>
+                                <button onClick={() => setRequestDelivery(false)} className="text-gray-400 hover:text-neutral-800 p-1 hover:bg-gray-100 rounded">
+                                    <X className="w-5 h-5" />
+                                </button>
+                            </div>
+                            <div className="space-y-4">
+                                <div>
+                                    <label className="block text-sm font-semibold text-neutral-800 mb-1.5">
+                                        Delivery Address <span className="text-[#e22420]">*</span>
+                                    </label>
+                                    <Input
+                                        value={deliveryAddress}
+                                        onChange={e => setDeliveryAddress(e.target.value)}
+                                        placeholder="Enter full delivery address"
+                                        className="border-[#d1d1d1] focus:border-[#ea690c]"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-semibold text-neutral-800 mb-1.5">
+                                        Delivery Location on Map <span className="text-[#e22420]">*</span>
+                                    </label>
+                                    <DeliveryLocationPicker
+                                        value={deliveryPin}
+                                        onChange={(loc) => {
+                                            setDeliveryPin(loc);
+                                            if (loc && !deliveryAddress.trim()) setDeliveryAddress(loc.address || loc.name);
+                                        }}
+                                        onAvailabilityChange={setPinMapAvailable}
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-semibold text-neutral-800 mb-1.5">Delivery Fee (GHC)</label>
+                                    <Input
+                                        type="number"
+                                        step="0.01"
+                                        value={deliveryCostInput}
+                                        onChange={e => setDeliveryCostInput(e.target.value)}
+                                        placeholder="e.g. 15.00"
+                                        className="border-[#d1d1d1] focus:border-[#ea690c]"
+                                    />
+                                </div>
+                                <div className="flex gap-3 pt-1">
+                                    <Button onClick={() => setRequestDelivery(false)} variant="outline" className="flex-1 border-[#d1d1d1]" disabled={savingDelivery}>Cancel</Button>
+                                    <Button
+                                        onClick={handleRequestDelivery}
+                                        disabled={savingDelivery || !deliveryAddress.trim() || (pinMapAvailable && !deliveryPin)}
+                                        className="flex-1 bg-[#ea690c] text-white hover:bg-[#d45d0a] disabled:opacity-50"
+                                    >
+                                        {savingDelivery ? <><Loader className="w-4 h-4 animate-spin mr-2" />Saving...</> : "Confirm Request"}
+                                    </Button>
+                                </div>
+                            </div>
+                        </CardContent>
+                    </Card>
+                </div>
+            )}
 
             {/* Shelf Update Modal */}
             {selectedParcel && editingShelf && (
@@ -827,304 +985,573 @@ export const ParcelSearch = (): JSX.Element => {
                 </div>
             )}
 
-            {/* Parcel Details Modal */}
-            {selectedParcel && !editingShelf && (
-                <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-                    <Card className="w-full max-w-2xl border border-[#d1d1d1] bg-white shadow-lg max-h-[90vh] overflow-y-auto">
+            {/* Delivery Pin Modal */}
+            {selectedParcel && editingPin && (
+                <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[60] p-4">
+                    <Card className="w-full max-w-lg border border-[#d1d1d1] bg-white shadow-xl">
                         <CardContent className="p-6">
-                            <div className="flex items-center justify-between mb-6">
-                                <h3 className="text-lg font-bold text-neutral-800">Parcel Details</h3>
-                                <button
-                                    onClick={() => setSelectedParcel(null)}
-                                    className="text-[#9a9a9a] hover:text-neutral-800"
-                                >
+                            <div className="flex items-start justify-between mb-4 pb-4 border-b border-[#d1d1d1]">
+                                <div>
+                                    <h3 className="text-base font-bold text-neutral-800">
+                                        {locationFromParcel(selectedParcel) ? "Change Delivery Pin" : "Add Delivery Pin"}
+                                    </h3>
+                                    <p className="text-xs text-[#5d5d5d] mt-0.5">
+                                        {selectedParcel.receiverName || selectedParcel.parcelId}
+                                        {selectedParcel.receiverAddress ? ` · ${selectedParcel.receiverAddress}` : ""}
+                                    </p>
+                                </div>
+                                <button onClick={() => setEditingPin(false)} className="text-gray-400 hover:text-neutral-800 p-1 hover:bg-gray-100 rounded" aria-label="Close">
                                     <X className="w-5 h-5" />
                                 </button>
                             </div>
-
-                            <div className="space-y-6">
-                                {/* Basic Information */}
-                                <div>
-                                    <h4 className="text-sm font-semibold text-neutral-800 mb-3 pb-2 border-b border-[#d1d1d1]">Basic Information</h4>
-                                    <div className="grid grid-cols-2 gap-4">
-                                        <div>
-                                            <p className="text-xs text-[#5d5d5d] mb-1">Parcel ID</p>
-                                            <p className="font-semibold text-neutral-800 text-sm">{selectedParcel.parcelId}</p>
-                                        </div>
-                                        <div>
-                                            <p className="text-xs text-[#5d5d5d] mb-1">Status</p>
-                                            <Badge className={
-                                                selectedParcel.delivered
-                                                    ? "bg-green-100 text-green-800"
-                                                    : selectedParcel.parcelAssigned
-                                                        ? "bg-blue-100 text-blue-800"
-                                                        : selectedParcel.pod
-                                                            ? "bg-purple-100 text-purple-800"
-                                                            : "bg-gray-100 text-gray-800"
-                                            }>
-                                                {selectedParcel.delivered
-                                                    ? "Delivered"
-                                                    : selectedParcel.parcelAssigned
-                                                        ? "Assigned"
-                                                        : selectedParcel.pod
-                                                            ? "POD"
-                                                            : "Registered"}
-                                            </Badge>
-                                        </div>
-                                        <div>
-                                            <p className="text-xs text-[#5d5d5d] mb-1">Shelf Location</p>
-                                            <p className="font-semibold text-neutral-800 text-sm">{selectedParcel.shelfName || selectedParcel.shelfNumber || "Not set"}</p>
-                                        </div>
-                                        {selectedParcel.fragile !== undefined && (
-                                            <div>
-                                                <p className="text-xs text-[#5d5d5d] mb-1">Fragile</p>
-                                                <Badge className={selectedParcel.fragile ? "bg-orange-100 text-orange-800" : "bg-gray-100 text-gray-800"}>
-                                                    {selectedParcel.fragile ? "Yes" : "No"}
-                                                </Badge>
-                                            </div>
-                                        )}
-                                    </div>
-                                </div>
-
-                                {/* Recipient Information */}
-                                <div>
-                                    <h4 className="text-sm font-semibold text-neutral-800 mb-3 pb-2 border-b border-[#d1d1d1]">Recipient Information</h4>
-                                    <div className="grid grid-cols-2 gap-4">
-                                        <div>
-                                            <p className="text-xs text-[#5d5d5d] mb-1">Recipient Name</p>
-                                            <p className="font-semibold text-neutral-800 text-sm">{selectedParcel.receiverName || "N/A"}</p>
-                                        </div>
-                                        <div>
-                                            <p className="text-xs text-[#5d5d5d] mb-1">Phone Number</p>
-                                            <p className="font-semibold text-neutral-800 text-sm">
-                                                {selectedParcel.recieverPhoneNumber ? formatPhoneNumber(selectedParcel.recieverPhoneNumber) : "N/A"}
-                                            </p>
-                                        </div>
-                                        {selectedParcel.receiverAddress && (
-                                            <div className="col-span-2">
-                                                <p className="text-xs text-[#5d5d5d] mb-1">Delivery Address</p>
-                                                <p className="text-sm text-neutral-700">{selectedParcel.receiverAddress}</p>
-                                            </div>
-                                        )}
-                                    </div>
-                                </div>
-
-                                {/* Sender Information */}
-                                {(selectedParcel.senderName || selectedParcel.senderPhoneNumber) && (
-                                    <div>
-                                        <h4 className="text-sm font-semibold text-neutral-800 mb-3 pb-2 border-b border-[#d1d1d1]">Sender Information</h4>
-                                        <div className="grid grid-cols-2 gap-4">
-                                            {selectedParcel.senderName && (
-                                                <div>
-                                                    <p className="text-xs text-[#5d5d5d] mb-1">Sender Name</p>
-                                                    <p className="font-semibold text-neutral-800 text-sm">{selectedParcel.senderName}</p>
-                                                </div>
-                                            )}
-                                            {selectedParcel.senderPhoneNumber && (
-                                                <div>
-                                                    <p className="text-xs text-[#5d5d5d] mb-1">Sender Phone</p>
-                                                    <p className="font-semibold text-neutral-800 text-sm">
-                                                        {formatPhoneNumber(selectedParcel.senderPhoneNumber)}
-                                                    </p>
-                                                </div>
-                                            )}
-                                        </div>
-                                    </div>
-                                )}
-
-                                {/* Driver Information */}
-                                {selectedParcel.driverName && (
-                                    <div>
-                                        <h4 className="text-sm font-semibold text-neutral-800 mb-3 pb-2 border-b border-[#d1d1d1]">Driver Information</h4>
-                                        <div className="grid grid-cols-2 gap-4">
-                                            <div>
-                                                <p className="text-xs text-[#5d5d5d] mb-1">Driver Name</p>
-                                                <p className="font-semibold text-neutral-800 text-sm">{selectedParcel.driverName}</p>
-                                            </div>
-                                            {selectedParcel.driverPhoneNumber && (
-                                                <div>
-                                                    <p className="text-xs text-[#5d5d5d] mb-1">Driver Phone</p>
-                                                    <p className="font-semibold text-neutral-800 text-sm">
-                                                        {formatPhoneNumber(selectedParcel.driverPhoneNumber)}
-                                                    </p>
-                                                </div>
-                                            )}
-                                            {selectedParcel.vehicleNumber && (
-                                                <div>
-                                                    <p className="text-xs text-[#5d5d5d] mb-1">Vehicle Number</p>
-                                                    <p className="font-semibold text-neutral-800 text-sm">{selectedParcel.vehicleNumber}</p>
-                                                </div>
-                                            )}
-                                        </div>
-                                    </div>
-                                )}
-
-                                {/* NEW: Rider Information */}
-                                {selectedParcel.riderInfo && (
-                                    <div>
-                                        <h4 className="text-sm font-semibold text-neutral-800 mb-3 pb-2 border-b border-[#d1d1d1]">Rider Information</h4>
-                                        <div className="grid grid-cols-2 gap-4">
-                                            <div>
-                                                <p className="text-xs text-[#5d5d5d] mb-1">Rider Name</p>
-                                                <p className="font-semibold text-neutral-800 text-sm">{selectedParcel.riderInfo.riderName}</p>
-                                            </div>
-                                            {selectedParcel.riderInfo.riderPhoneNumber && (
-                                                <div>
-                                                    <p className="text-xs text-[#5d5d5d] mb-1">Rider Phone</p>
-                                                    <p className="font-semibold text-neutral-800 text-sm">{formatPhoneNumber(selectedParcel.riderInfo.riderPhoneNumber)}</p>
-                                                </div>
-                                            )}
-                                        </div>
-                                    </div>
-                                )}
-
-                                {/* Costs */}
-                                <div>
-                                    <h4 className="text-sm font-semibold text-neutral-800 mb-3 pb-2 border-b border-[#d1d1d1]">Costs</h4>
-                                    <div className="grid grid-cols-2 gap-4">
-                                        {selectedParcel.pickUpCost !== undefined && (
-                                            <div>
-                                                <p className="text-xs text-[#5d5d5d] mb-1">Pick Up Cost</p>
-                                                <p className="font-semibold text-[#ea690c] text-sm">
-                                                    GHC {selectedParcel.pickUpCost.toFixed(2)}
-                                                </p>
-                                            </div>
-                                        )}
-                                        {selectedParcel.deliveryCost !== undefined && (
-                                            <div>
-                                                <p className="text-xs text-[#5d5d5d] mb-1">Delivery Cost</p>
-                                                <p className="font-semibold text-[#ea690c] text-sm">
-                                                    GHC {selectedParcel.deliveryCost.toFixed(2)}
-                                                </p>
-                                            </div>
-                                        )}
-                                        {selectedParcel.inboundCost !== undefined && (
-                                            <div>
-                                                <p className="text-xs text-[#5d5d5d] mb-1">Inbound Cost</p>
-                                                <p className="font-semibold text-[#ea690c] text-sm">
-                                                    GHC {selectedParcel.inboundCost.toFixed(2)}
-                                                </p>
-                                            </div>
-                                        )}
-                                        {selectedParcel.storageCost !== undefined && (
-                                            <div>
-                                                <p className="text-xs text-[#5d5d5d] mb-1">Storage Cost</p>
-                                                <p className="font-semibold text-[#ea690c] text-sm">
-                                                    GHC {selectedParcel.storageCost.toFixed(2)}
-                                                </p>
-                                            </div>
-                                        )}
-                                    </div>
-                                </div>
-
-                                {/* Item Description */}
-                                {selectedParcel.parcelDescription && (
-                                    <div>
-                                        <h4 className="text-sm font-semibold text-neutral-800 mb-3 pb-2 border-b border-[#d1d1d1]">Item Description</h4>
-                                        <p className="text-sm text-neutral-700">{selectedParcel.parcelDescription}</p>
-                                    </div>
-                                )}
-
-                                {/* Additional Information */}
-                                <div>
-                                    <h4 className="text-sm font-semibold text-neutral-800 mb-3 pb-2 border-b border-[#d1d1d1]">Additional Information</h4>
-                                    <div className="grid grid-cols-2 gap-4">
-                                        {selectedParcel.hasCalled !== undefined && selectedParcel.hasCalled !== null && (
-                                            <div>
-                                                <p className="text-xs text-[#5d5d5d] mb-1">Has Called</p>
-                                                <Badge className={selectedParcel.hasCalled ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-800"}>
-                                                    {selectedParcel.hasCalled ? "Yes" : "No"}
-                                                </Badge>
-                                            </div>
-                                        )}
-                                        {selectedParcel.inboudPayed !== undefined && selectedParcel.inboudPayed !== null && (
-                                            <div>
-                                                <p className="text-xs text-[#5d5d5d] mb-1">Inbound Paid</p>
-                                                <Badge className={selectedParcel.inboudPayed ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-800"}>
-                                                    {selectedParcel.inboudPayed ? "Yes" : "No"}
-                                                </Badge>
-                                            </div>
-                                        )}
-                                        {selectedParcel.homeDelivery !== undefined && (
-                                            <div>
-                                                <p className="text-xs text-[#5d5d5d] mb-1">Home Delivery</p>
-                                                <Badge className={selectedParcel.homeDelivery ? "bg-blue-100 text-blue-800" : "bg-gray-100 text-gray-800"}>
-                                                    {selectedParcel.homeDelivery ? "Yes" : "No"}
-                                                </Badge>
-                                            </div>
-                                        )}
-                                        {selectedParcel.registeredDate && (
-                                            <div>
-                                                <p className="text-xs text-[#5d5d5d] mb-1">Registered Date</p>
-                                                <p className="font-semibold text-neutral-800 text-sm">
-                                                    {new Date(selectedParcel.registeredDate).toLocaleString()}
-                                                </p>
-                                            </div>
-                                        )}
-                                        {typeof selectedParcel.officeId === 'string' ? (
-                                            <div>
-                                                <p className="text-xs text-[#5d5d5d] mb-1">Office ID</p>
-                                                <p className="font-semibold text-neutral-800 text-sm">{selectedParcel.officeId}</p>
-                                            </div>
-                                        ) : selectedParcel.officeId ? (
-                                            <div>
-                                                <p className="text-xs text-[#5d5d5d] mb-1">Office</p>
-                                                <p className="font-semibold text-neutral-800 text-sm">{selectedParcel.officeId.name}</p>
-                                            </div>
-                                        ) : null}
-                                    </div>
-                                </div>
-
-                                {/* Pickup Status and Action */}
-                                <div className="flex items-center justify-between gap-4">
-                                    <div className="flex items-center gap-3">
-                                        {selectedParcel.pickedUp ? (
-                                            <Badge className="bg-green-100 text-green-800">Picked Up</Badge>
-                                        ) : (
-                                            <Badge className="bg-yellow-100 text-yellow-800">Not Picked Up</Badge>
-                                        )}
-                                        <span className="text-sm text-[#5d5d5d]">
-                                            Has Called: {selectedParcel.hasCalled ? "Yes" : "No"}
-                                        </span>
-                                    </div>
-
-                                    {!selectedParcel.pickedUp && (
-                                        <div>
-                                            <Button
-                                                onClick={handleMarkPickedUp}
-                                                disabled={markPickupLoading}
-                                                className="bg-[#ea690c] text-white hover:bg-[#ea690c]/90"
-                                            >
-                                                {markPickupLoading ? "Updating..." : "Mark Picked Up"}
-                                            </Button>
-                                        </div>
-                                    )}
-                                </div>
-
-                                <div className="pt-4 border-t border-[#d1d1d1] flex gap-3">
-                                    <Button
-                                        onClick={() => {
-                                            setEditingShelf(true);
-                                        }}
-                                        variant="outline"
-                                        className="flex-1 border border-[#ea690c] text-[#ea690c] hover:bg-orange-50"
-                                    >
-                                        <Edit className="w-4 h-4 mr-2" />
-                                        Update Shelf Location
-                                    </Button>
-                                    <Button
-                                        onClick={() => setSelectedParcel(null)}
-                                        variant="outline"
-                                        className="flex-1 border border-[#d1d1d1]"
-                                    >
-                                        Close
-                                    </Button>
-                                </div>
+                            <p className="text-xs text-[#5d5d5d] mb-3">
+                                Search a nearby landmark or pin the exact spot. Riders get directions to this point.
+                                {selectedParcel.parcelAssigned && " This parcel is already with a rider; they'll see the new pin when their list refreshes."}
+                            </p>
+                            <DeliveryLocationPicker value={deliveryPin} onChange={setDeliveryPin} />
+                            <div className="flex gap-3 pt-5">
+                                <Button onClick={() => setEditingPin(false)} variant="outline" className="flex-1 border-[#d1d1d1]" disabled={savingPin}>Cancel</Button>
+                                <Button
+                                    onClick={handleSavePin}
+                                    disabled={savingPin || sameLocation(locationFromParcel(selectedParcel), deliveryPin)}
+                                    className="flex-1 bg-[#ea690c] text-white hover:bg-[#d45d0a] disabled:opacity-50"
+                                >
+                                    {savingPin ? <><Loader className="w-4 h-4 animate-spin mr-2" />Saving...</> : deliveryPin ? "Save Pin" : "Remove Pin"}
+                                </Button>
                             </div>
                         </CardContent>
                     </Card>
                 </div>
             )}
+
+            {/* Parcel Details Modal */}
+            {selectedParcel && !editingShelf && (
+                <ParcelDetailModal
+                    parcel={selectedParcel}
+                    activeDelivery={activeDelivery}
+                    activeDeliveryLoading={activeDeliveryLoading}
+                    onClose={() => setSelectedParcel(null)}
+                    onMarkPickup={() => {
+                        setPickupParcel(selectedParcel);
+                        setSelectedParcel(null);
+                        setShowPickupModal(true);
+                    }}
+                    onPrint={() => setShowPrintPreview(true)}
+                    onEditShelf={() => { setEditingShelf(true); setShowActionMenu(false); }}
+                    onRequestDelivery={() => { setRequestDelivery(true); setDeliveryAddress(selectedParcel.receiverAddress || ""); setDeliveryCostInput(selectedParcel.deliveryCost ? String(selectedParcel.deliveryCost) : ""); setDeliveryPin(locationFromParcel(selectedParcel)); setShowActionMenu(false); }}
+                    onEditPin={() => { setDeliveryPin(locationFromParcel(selectedParcel)); setEditingPin(true); setShowActionMenu(false); }}
+                    onCancelDelivery={async () => { setShowActionMenu(false); const res = await frontdeskService.updateParcel(selectedParcel.parcelId, { homeDelivery: false, deliveryCost: 0, receiverAddress: "" }); if (res.success) { showToast("Home delivery cancelled", "success"); await refreshParcels(); setSelectedParcel(null); } else showToast(res.message || "Failed", "error"); }}
+                    onSaved={async () => { await refreshParcels(); }}
+                    showActionMenu={showActionMenu}
+                    onToggleActionMenu={() => setShowActionMenu(p => !p)}
+                    actionMenuRef={actionMenuRef}
+                />
+            )}
+
+            {/* Print Label Preview Modal */}
+            {showPrintPreview && (
+                <PrintLabelModal
+                    parcels={
+                        checkedParcels.size > 0
+                            ? filteredParcels.filter(p => checkedParcels.has(p.parcelId))
+                            : selectedParcel ? [selectedParcel] : []
+                    }
+                    title={checkedParcels.size > 0 ? `Print ${checkedParcels.size} Label${checkedParcels.size > 1 ? 's' : ''}` : 'Print Parcel Label'}
+                    onClose={() => setShowPrintPreview(false)}
+                />
+            )}
+        </div>
+    );
+};
+
+
+// ─── Parcel Detail Modal ──────────────────────────────────────────────────────
+interface ParcelDetailModalProps {
+    parcel: ParcelResponse;
+    activeDelivery: any;
+    activeDeliveryLoading: boolean;
+    onClose: () => void;
+    onMarkPickup: () => void;
+    onPrint: () => void;
+    onEditShelf: () => void;
+    onRequestDelivery: () => void;
+    onCancelDelivery: () => void;
+    onEditPin: () => void;
+    onSaved: () => void;
+    showActionMenu: boolean;
+    onToggleActionMenu: () => void;
+    actionMenuRef: React.RefObject<HTMLDivElement>;
+}
+
+const ParcelDetailModal: React.FC<ParcelDetailModalProps> = ({
+    parcel, activeDelivery, activeDeliveryLoading, onClose, onMarkPickup, onPrint, onEditShelf,
+    onRequestDelivery, onCancelDelivery, onEditPin, onSaved,
+    showActionMenu, onToggleActionMenu, actionMenuRef,
+}) => {
+    const { showToast } = useToast();
+    const { userRole } = useStation();
+    const { shelves } = useShelf();
+    const pin = locationFromParcel(parcel);
+    const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+    const [editMode, setEditMode] = useState(false);
+    const [saving, setSaving] = useState(false);
+    const [editForm, setEditForm] = useState({
+        receiverName:        parcel.receiverName || "",
+        recieverPhoneNumber: parcel.recieverPhoneNumber || "",
+        receiverAddress:     parcel.receiverAddress || "",
+        parcelDescription:   parcel.parcelDescription || "",
+        senderName:          parcel.senderName || "",
+        senderPhoneNumber:   parcel.senderPhoneNumber || "",
+        shelfNumber:         parcel.shelfId || parcel.shelfNumber || "",
+        inboundCost:         parcel.inboundCost?.toString() || "",
+        pickUpCost:          parcel.pickUpCost?.toString() || "",
+        fragile:             parcel.fragile || false,
+        pod:                 parcel.pod || false,
+    });
+    const images: string[] = parcel.imageUrls ?? parcel.images ?? [];
+    const canEdit = userRole === "MANAGER" || userRole === "FRONTDESK";
+
+    const handleSave = async () => {
+        setSaving(true);
+        try {
+            const selectedShelf = shelves.find(s => s.name === editForm.shelfNumber);
+            const res = await frontdeskService.updateParcel(parcel.parcelId, {
+                receiverName:        editForm.receiverName || undefined,
+                recieverPhoneNumber: editForm.recieverPhoneNumber || undefined,
+                receiverAddress:     editForm.receiverAddress || undefined,
+                parcelDescription:   editForm.parcelDescription || undefined,
+                senderName:          editForm.senderName || undefined,
+                senderPhoneNumber:   editForm.senderPhoneNumber || undefined,
+                shelfNumber:         selectedShelf?.id || editForm.shelfNumber || undefined,
+                inboundCost:         editForm.inboundCost ? parseFloat(editForm.inboundCost) : undefined,
+                pickUpCost:          editForm.pickUpCost ? parseFloat(editForm.pickUpCost) : undefined,
+                fragile:             editForm.fragile,
+                pod:                 editForm.pod,
+            });
+            if (res.success) {
+                showToast("Parcel updated successfully", "success");
+                setEditMode(false);
+                onSaved();
+            } else {
+                showToast(res.message || "Failed to update parcel", "error");
+            }
+        } catch {
+            showToast("Failed to update parcel", "error");
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    // Lock body scroll while open
+    useEffect(() => {
+        document.body.style.overflow = "hidden";
+        return () => { document.body.style.overflow = ""; };
+    }, []);
+
+    // Close on Escape
+    const handleKey = useCallback((e: KeyboardEvent) => {
+        if (e.key === "Escape") {
+            if (lightboxIndex !== null) setLightboxIndex(null);
+            else onClose();
+        }
+        if (lightboxIndex !== null) {
+            if (e.key === "ArrowRight") setLightboxIndex(i => i !== null ? (i + 1) % images.length : null);
+            if (e.key === "ArrowLeft") setLightboxIndex(i => i !== null ? (i - 1 + images.length) % images.length : null);
+        }
+    }, [lightboxIndex, images.length, onClose]);
+
+    useEffect(() => {
+        window.addEventListener("keydown", handleKey);
+        return () => window.removeEventListener("keydown", handleKey);
+    }, [handleKey]);
+
+    const statusLabel = parcel.delivered ? "Delivered" : parcel.pickedUp ? "Picked Up" : parcel.pod ? "POD" : parcel.parcelAssigned ? "Assigned" : parcel.hasCalled ? "Called" : "Registered";
+
+    return (
+        <>
+            {/* Backdrop */}
+            <div className="fixed inset-0 bg-black/50 z-50" onClick={onClose} />
+
+            {/* Panel */}
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none">
+                <div
+                    className="pointer-events-auto w-full max-w-xl bg-white flex flex-col max-h-[90vh] shadow-xl"
+                    style={{ borderRadius: 0 }}
+                    onClick={e => e.stopPropagation()}
+                >
+                    {/* Header */}
+                    <div className="flex items-center justify-between px-5 py-3.5 border-b border-neutral-200 shrink-0">
+                        <div className="flex items-center gap-3">
+                            <div>
+                                <p className="text-sm font-semibold text-neutral-800 leading-tight">Parcel Details</p>
+                                <p className="text-[11px] text-neutral-400 font-mono mt-0.5">{parcel.parcelId}</p>
+                            </div>
+                            <div className="flex items-center gap-1.5 ml-2">
+                                <span className="text-[11px] font-medium px-2 py-0.5 bg-neutral-100 text-neutral-600">{statusLabel}</span>
+                                {parcel.homeDelivery && <span className="text-[11px] px-2 py-0.5 bg-neutral-100 text-neutral-500">Home Delivery</span>}
+                                {parcel.fragile && <span className="text-[11px] px-2 py-0.5 bg-neutral-100 text-neutral-500">Fragile</span>}
+                                {parcel.pod && <span className="text-[11px] px-2 py-0.5 bg-neutral-100 text-neutral-500">POD</span>}
+                            </div>
+                        </div>
+                        <button onClick={onClose} className="p-1.5 text-neutral-400 hover:text-neutral-700 hover:bg-neutral-100 transition-colors">
+                            <X className="w-4 h-4" />
+                        </button>
+                    </div>
+
+                    {/* Scrollable body */}
+                    <div className="overflow-y-auto flex-1 divide-y divide-neutral-100">
+
+                        {/* Active Delivery */}
+                        {activeDeliveryLoading && (
+                            <div className="px-5 py-3 flex items-center gap-2 text-xs text-neutral-400">
+                                <Loader className="w-3.5 h-3.5 animate-spin" /> Loading delivery info…
+                            </div>
+                        )}
+                        {!activeDeliveryLoading && activeDelivery && (
+                            <div className="px-5 py-4">
+                                <p className="text-[10px] font-semibold text-neutral-400 uppercase tracking-widest mb-3">Active Delivery</p>
+                                <div className="grid grid-cols-2 gap-x-8 gap-y-3">
+                                    <Field label="Status" value={activeDelivery.status} />
+                                    {activeDelivery.riderInfo?.riderName && <Field label="Rider" value={activeDelivery.riderInfo.riderName} />}
+                                    {activeDelivery.riderInfo?.riderPhoneNumber && <Field label="Rider Phone" value={formatPhoneNumber(activeDelivery.riderInfo.riderPhoneNumber)} />}
+                                    {activeDelivery.amount != null && <Field label="Amount" value={`GHC ${Number(activeDelivery.amount).toFixed(2)}`} />}
+                                    {activeDelivery.assignedAt && <Field label="Assigned At" value={new Date(activeDelivery.assignedAt).toLocaleString()} />}
+                                    {activeDelivery.completedAt && <Field label="Completed At" value={new Date(activeDelivery.completedAt).toLocaleString()} />}
+                                    {activeDelivery.returnReason && <Field label="Return Reason" value={activeDelivery.returnReason} span />}
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Images */}
+                        {images.length > 0 && (
+                            <div className="px-5 py-4">
+                                <p className="text-[10px] font-semibold text-neutral-400 uppercase tracking-widest mb-3">Images ({images.length})</p>
+                                <div className="flex flex-wrap gap-2">
+                                    {images.map((url, i) => (
+                                        <button
+                                            key={i}
+                                            onClick={() => setLightboxIndex(i)}
+                                            className="w-20 h-20 overflow-hidden border border-neutral-200 hover:border-neutral-500 transition-colors focus:outline-none"
+                                        >
+                                            <img src={url} alt={`img-${i + 1}`} className="w-full h-full object-cover" />
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Recipient */}
+                        <div className="px-5 py-4">
+                            <p className="text-[10px] font-semibold text-neutral-400 uppercase tracking-widest mb-3">Recipient</p>
+                            {editMode ? (
+                                <div className="grid grid-cols-2 gap-3">
+                                    <div className="space-y-1">
+                                        <p className="text-[10px] text-neutral-400 uppercase tracking-wide">Name</p>
+                                        <input value={editForm.receiverName} onChange={e => setEditForm(p => ({ ...p, receiverName: e.target.value }))}
+                                            className="w-full border border-neutral-300 px-2 py-1.5 text-sm focus:outline-none focus:border-[#ea690c]" />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <p className="text-[10px] text-neutral-400 uppercase tracking-wide">Phone</p>
+                                        <input value={editForm.recieverPhoneNumber} onChange={e => setEditForm(p => ({ ...p, recieverPhoneNumber: e.target.value }))}
+                                            className="w-full border border-neutral-300 px-2 py-1.5 text-sm focus:outline-none focus:border-[#ea690c]" />
+                                    </div>
+                                    <div className="col-span-2 space-y-1">
+                                        <p className="text-[10px] text-neutral-400 uppercase tracking-wide">Delivery Address</p>
+                                        <input value={editForm.receiverAddress} onChange={e => setEditForm(p => ({ ...p, receiverAddress: e.target.value }))}
+                                            className="w-full border border-neutral-300 px-2 py-1.5 text-sm focus:outline-none focus:border-[#ea690c]" />
+                                    </div>
+                                </div>
+                            ) : (
+                                <div className="grid grid-cols-2 gap-x-8 gap-y-3">
+                                    <Field label="Name" value={parcel.receiverName} />
+                                    <Field label="Phone" value={parcel.recieverPhoneNumber ? formatPhoneNumber(parcel.recieverPhoneNumber) : undefined} />
+                                    {parcel.receiverAddress && <Field label="Address" value={parcel.receiverAddress} span />}
+                                    {parcel.homeDelivery && (
+                                        <div className="col-span-2">
+                                            <p className="text-[11px] text-neutral-400 mb-0.5">Delivery pin</p>
+                                            {pin ? (
+                                                <div className="flex items-center gap-2 flex-wrap">
+                                                    <MapPin className="w-3.5 h-3.5 text-[#ea690c] shrink-0" />
+                                                    <span className="text-sm text-neutral-800">{pin.name}</span>
+                                                    <a
+                                                        href={`https://www.google.com/maps/search/?api=1&query=${pin.lat},${pin.lng}`}
+                                                        target="_blank" rel="noreferrer"
+                                                        className="text-xs text-neutral-500 underline decoration-neutral-300 underline-offset-2 hover:text-neutral-800"
+                                                    >
+                                                        View on map
+                                                    </a>
+                                                    {!parcel.delivered && (
+                                                        <button onClick={onEditPin} className="text-xs font-medium text-[#ea690c] hover:underline">Change</button>
+                                                    )}
+                                                </div>
+                                            ) : (
+                                                <div className="flex items-center gap-2 flex-wrap">
+                                                    <span className="text-sm text-amber-700">No pin yet; riders get directions from the address text</span>
+                                                    {!parcel.delivered && (
+                                                        <button onClick={onEditPin} className="text-xs font-medium text-[#ea690c] hover:underline">Add pin</button>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Sender */}
+                        <div className="px-5 py-4">
+                            <p className="text-[10px] font-semibold text-neutral-400 uppercase tracking-widest mb-3">Sender</p>
+                            {editMode ? (
+                                <div className="grid grid-cols-2 gap-3">
+                                    <div className="space-y-1">
+                                        <p className="text-[10px] text-neutral-400 uppercase tracking-wide">Name</p>
+                                        <input value={editForm.senderName} onChange={e => setEditForm(p => ({ ...p, senderName: e.target.value }))}
+                                            className="w-full border border-neutral-300 px-2 py-1.5 text-sm focus:outline-none focus:border-[#ea690c]" />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <p className="text-[10px] text-neutral-400 uppercase tracking-wide">Phone</p>
+                                        <input value={editForm.senderPhoneNumber} onChange={e => setEditForm(p => ({ ...p, senderPhoneNumber: e.target.value }))}
+                                            className="w-full border border-neutral-300 px-2 py-1.5 text-sm focus:outline-none focus:border-[#ea690c]" />
+                                    </div>
+                                </div>
+                            ) : (
+                                (parcel.senderName || parcel.senderPhoneNumber) ? (
+                                    <div className="grid grid-cols-2 gap-x-8 gap-y-3">
+                                        <Field label="Name" value={parcel.senderName} />
+                                        <Field label="Phone" value={parcel.senderPhoneNumber ? formatPhoneNumber(parcel.senderPhoneNumber) : undefined} />
+                                    </div>
+                                ) : <p className="text-xs text-neutral-400">No sender info</p>
+                            )}
+                        </div>
+
+                        {/* Description — editable */}
+                        {editMode && (
+                            <div className="px-5 py-4 space-y-4">
+                                <div>
+                                    <p className="text-[10px] font-semibold text-neutral-400 uppercase tracking-widest mb-2">Parcel Description</p>
+                                    <textarea value={editForm.parcelDescription} onChange={e => setEditForm(p => ({ ...p, parcelDescription: e.target.value }))}
+                                        rows={2}
+                                        className="w-full border border-neutral-300 px-2 py-1.5 text-sm focus:outline-none focus:border-[#ea690c] resize-none" />
+                                </div>
+                                <div className="grid grid-cols-2 gap-3">
+                                    <div className="space-y-1">
+                                        <p className="text-[10px] text-neutral-400 uppercase tracking-wide">Inbound Cost (GHC)</p>
+                                        <input type="number" step="0.01" value={editForm.inboundCost} onChange={e => setEditForm(p => ({ ...p, inboundCost: e.target.value }))}
+                                            placeholder="0.00" className="w-full border border-neutral-300 px-2 py-1.5 text-sm focus:outline-none focus:border-[#ea690c]" />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <p className="text-[10px] text-neutral-400 uppercase tracking-wide">Pick Up Cost (GHC)</p>
+                                        <input type="number" step="0.01" value={editForm.pickUpCost} onChange={e => setEditForm(p => ({ ...p, pickUpCost: e.target.value }))}
+                                            placeholder="0.00" className="w-full border border-neutral-300 px-2 py-1.5 text-sm focus:outline-none focus:border-[#ea690c]" />
+                                    </div>
+                                </div>
+                                <div className="space-y-1">
+                                    <p className="text-[10px] text-neutral-400 uppercase tracking-wide">Shelf Location</p>
+                                    <select value={editForm.shelfNumber} onChange={e => setEditForm(p => ({ ...p, shelfNumber: e.target.value }))}
+                                        className="w-full border border-neutral-300 px-2 py-1.5 text-sm focus:outline-none focus:border-[#ea690c]">
+                                        <option value="">No shelf</option>
+                                        {shelves.map(s => <option key={s.id} value={s.name}>{s.name}</option>)}
+                                    </select>
+                                </div>
+                                <div className="flex gap-4">
+                                    <label className="flex items-center gap-2 cursor-pointer">
+                                        <input type="checkbox" checked={editForm.fragile} onChange={e => setEditForm(p => ({ ...p, fragile: e.target.checked }))}
+                                            className="w-4 h-4 accent-[#ea690c]" />
+                                        <span className="text-sm text-neutral-700">Fragile</span>
+                                    </label>
+                                    <label className="flex items-center gap-2 cursor-pointer">
+                                        <input type="checkbox" checked={editForm.pod} onChange={e => setEditForm(p => ({ ...p, pod: e.target.checked }))}
+                                            className="w-4 h-4 accent-[#ea690c]" />
+                                        <span className="text-sm text-neutral-700">POD</span>
+                                    </label>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Driver */}
+                        {parcel.driverName && (
+                            <div className="px-5 py-4">
+                                <p className="text-[10px] font-semibold text-neutral-400 uppercase tracking-widest mb-3">Driver</p>
+                                <div className="grid grid-cols-2 gap-x-8 gap-y-3">
+                                    <Field label="Name" value={parcel.driverName} />
+                                    <Field label="Phone" value={parcel.driverPhoneNumber ? formatPhoneNumber(parcel.driverPhoneNumber) : undefined} />
+                                    <Field label="Vehicle" value={parcel.vehicleNumber} />
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Rider */}
+                        {parcel.riderInfo && (
+                            <div className="px-5 py-4">
+                                <p className="text-[10px] font-semibold text-neutral-400 uppercase tracking-widest mb-3">Rider</p>
+                                <div className="grid grid-cols-2 gap-x-8 gap-y-3">
+                                    <Field label="Name" value={parcel.riderInfo.riderName} />
+                                    <Field label="Phone" value={parcel.riderInfo.riderPhoneNumber ? formatPhoneNumber(parcel.riderInfo.riderPhoneNumber) : undefined} />
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Parcel Info */}
+                        <div className="px-5 py-4">
+                            <p className="text-[10px] font-semibold text-neutral-400 uppercase tracking-widest mb-3">Parcel Info</p>
+                            <div className="grid grid-cols-2 gap-x-8 gap-y-3">
+                                <Field label="Shelf" value={parcel.shelfName || parcel.shelfNumber} />
+                                {parcel.parcelWeight != null && <Field label="Weight" value={`${parcel.parcelWeight} kg`} />}
+                                {parcel.hasCalled != null && <Field label="Has Called" value={parcel.hasCalled ? "Yes" : "No"} />}
+                                {parcel.inboudPayed != null && <Field label="Inbound Paid" value={parcel.inboudPayed ? "Yes" : "No"} />}
+                                {parcel.registeredDate && <Field label="Registered" value={new Date(parcel.registeredDate).toLocaleString()} span />}
+                                {parcel.parcelDescription && <Field label="Description" value={parcel.parcelDescription} span />}
+                            </div>
+                        </div>
+
+                        {/* Costs */}
+                        {(parcel.inboundCost != null || parcel.deliveryCost != null || parcel.pickUpCost != null || parcel.storageCost != null) && (
+                            <div className="px-5 py-4">
+                                <p className="text-[10px] font-semibold text-neutral-400 uppercase tracking-widest mb-3">Costs</p>
+                                <div className="grid grid-cols-2 gap-2">
+                                    {parcel.inboundCost != null && (
+                                        <div className="border border-neutral-200 px-3 py-2">
+                                            <p className="text-[10px] text-neutral-400 uppercase tracking-widest mb-0.5">Inbound</p>
+                                            <p className="text-sm font-semibold text-neutral-800">GHC {parcel.inboundCost.toFixed(2)}</p>
+                                        </div>
+                                    )}
+                                    {parcel.deliveryCost != null && (
+                                        <div className="border border-neutral-200 px-3 py-2">
+                                            <p className="text-[10px] text-neutral-400 uppercase tracking-widest mb-0.5">Delivery</p>
+                                            <p className="text-sm font-semibold text-neutral-800">GHC {parcel.deliveryCost.toFixed(2)}</p>
+                                        </div>
+                                    )}
+                                    {parcel.pickUpCost != null && (
+                                        <div className="border border-neutral-200 px-3 py-2">
+                                            <p className="text-[10px] text-neutral-400 uppercase tracking-widest mb-0.5">Pickup</p>
+                                            <p className="text-sm font-semibold text-neutral-800">GHC {parcel.pickUpCost.toFixed(2)}</p>
+                                        </div>
+                                    )}
+                                    {parcel.storageCost != null && (
+                                        <div className="border border-neutral-200 px-3 py-2">
+                                            <p className="text-[10px] text-neutral-400 uppercase tracking-widest mb-0.5">Storage</p>
+                                            <p className="text-sm font-semibold text-neutral-800">GHC {parcel.storageCost.toFixed(2)}</p>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Footer */}
+                    <div className="px-5 py-3 border-t border-neutral-200 shrink-0 flex items-center gap-2 flex-wrap">
+                        {editMode ? (
+                            <>
+                                <button
+                                    onClick={handleSave}
+                                    disabled={saving}
+                                    className="h-8 px-4 text-xs font-semibold bg-[#ea690c] text-white hover:bg-[#d45d0a] transition-colors disabled:opacity-50 flex items-center gap-1.5"
+                                >
+                                    {saving ? <><span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin inline-block" /> Saving...</> : "Save Changes"}
+                                </button>
+                                <button
+                                    onClick={() => { setEditMode(false); setEditForm({ receiverName: parcel.receiverName || "", recieverPhoneNumber: parcel.recieverPhoneNumber || "", receiverAddress: parcel.receiverAddress || "", parcelDescription: parcel.parcelDescription || "", senderName: parcel.senderName || "", senderPhoneNumber: parcel.senderPhoneNumber || "", shelfNumber: parcel.shelfId || parcel.shelfNumber || "", inboundCost: parcel.inboundCost?.toString() || "", pickUpCost: parcel.pickUpCost?.toString() || "", fragile: parcel.fragile || false, pod: parcel.pod || false }); }}
+                                    className="h-8 px-3 text-xs font-medium border border-neutral-300 text-neutral-600 hover:bg-neutral-50 transition-colors"
+                                >
+                                    Cancel
+                                </button>
+                            </>
+                        ) : (
+                            <>
+                                {!parcel.pickedUp && (
+                                    <button onClick={onMarkPickup} className="h-8 px-3 text-xs font-medium bg-[#ea690c] text-white hover:bg-[#d45d0a] transition-colors">
+                                        Mark Picked Up
+                                    </button>
+                                )}
+                                {canEdit && (
+                                    <button onClick={() => setEditMode(true)} className="h-8 px-3 text-xs font-medium border border-[#ea690c] text-[#ea690c] hover:bg-orange-50 transition-colors flex items-center gap-1.5">
+                                        <Edit className="w-3.5 h-3.5" /> Edit
+                                    </button>
+                                )}
+                                <button onClick={onPrint} className="h-8 px-3 text-xs font-medium border border-neutral-300 text-neutral-700 hover:bg-neutral-50 transition-colors flex items-center gap-1.5">
+                                    <PrinterIcon className="w-3.5 h-3.5" /> Print Label
+                                </button>
+                                <div className="relative" ref={actionMenuRef}>
+                                    <button onClick={onToggleActionMenu} className="h-8 px-3 text-xs font-medium border border-neutral-300 text-neutral-700 hover:bg-neutral-50 transition-colors flex items-center gap-1.5">
+                                        <MoreHorizontal className="w-3.5 h-3.5" /> Actions <ChevronDown className="w-3 h-3 ml-0.5" />
+                                    </button>
+                                    {showActionMenu && (
+                                        <div className="absolute bottom-full mb-1 left-0 min-w-[190px] bg-white border border-neutral-200 shadow-lg z-10 overflow-hidden">
+                                            <button onClick={onEditShelf} className="w-full flex items-center gap-2 px-3 py-2 text-xs text-neutral-700 hover:bg-neutral-50 text-left">
+                                                <Edit className="w-3.5 h-3.5 text-neutral-400" /> Update Shelf
+                                            </button>
+                                            {!parcel.delivered && !parcel.parcelAssigned && !parcel.homeDelivery && (
+                                                <button onClick={onRequestDelivery} className="w-full flex items-center gap-2 px-3 py-2 text-xs text-neutral-700 hover:bg-neutral-50 text-left">
+                                                    <Home className="w-3.5 h-3.5 text-neutral-400" /> Request Home Delivery
+                                                </button>
+                                            )}
+                                            {parcel.homeDelivery && !parcel.delivered && (
+                                                <button onClick={onEditPin} className="w-full flex items-center gap-2 px-3 py-2 text-xs text-neutral-700 hover:bg-neutral-50 text-left">
+                                                    <MapPin className="w-3.5 h-3.5 text-neutral-400" /> {pin ? "Change Delivery Pin" : "Set Delivery Pin"}
+                                                </button>
+                                            )}
+                                            {parcel.homeDelivery && !parcel.delivered && !parcel.parcelAssigned && (
+                                                <button onClick={onCancelDelivery} className="w-full flex items-center gap-2 px-3 py-2 text-xs text-neutral-700 hover:bg-neutral-50 text-left">
+                                                    <X className="w-3.5 h-3.5 text-neutral-400" /> Cancel Home Delivery
+                                                </button>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+                                <button onClick={onClose} className="h-8 px-3 text-xs font-medium border border-neutral-300 text-neutral-500 hover:bg-neutral-50 transition-colors ml-auto">Close</button>
+                            </>
+                        )}
+                    </div>
+                </div>
+            </div>
+
+            {/* Lightbox */}
+            {lightboxIndex !== null && (
+                <div
+                    className="fixed inset-0 bg-black/90 z-[60] flex items-center justify-center"
+                    onClick={() => setLightboxIndex(null)}
+                >
+                    {images.length > 1 && (
+                        <button
+                            onClick={e => { e.stopPropagation(); setLightboxIndex(i => i !== null ? (i - 1 + images.length) % images.length : null); }}
+                            className="absolute left-4 p-2 bg-white/10 hover:bg-white/20 text-white transition-colors"
+                        >
+                            <ChevronLeft className="w-6 h-6" />
+                        </button>
+                    )}
+                    <img
+                        src={images[lightboxIndex]}
+                        alt={`img-${lightboxIndex + 1}`}
+                        className="max-h-[85vh] max-w-[85vw] object-contain shadow-2xl"
+                        onClick={e => e.stopPropagation()}
+                    />
+                    {images.length > 1 && (
+                        <button
+                            onClick={e => { e.stopPropagation(); setLightboxIndex(i => i !== null ? (i + 1) % images.length : null); }}
+                            className="absolute right-4 p-2 bg-white/10 hover:bg-white/20 text-white transition-colors"
+                        >
+                            <ChevronRight className="w-6 h-6" />
+                        </button>
+                    )}
+                    <button
+                        onClick={() => setLightboxIndex(null)}
+                        className="absolute top-4 right-4 p-2 bg-white/10 hover:bg-white/20 text-white transition-colors"
+                    >
+                        <X className="w-5 h-5" />
+                    </button>
+                    <p className="absolute bottom-4 text-white/50 text-xs tracking-widest">{lightboxIndex + 1} / {images.length}</p>
+                </div>
+            )}
+        </>
+    );
+};
+
+const Field: React.FC<{ label: string; value?: string | null; span?: boolean }> = ({ label, value, span }) => {
+    if (!value) return null;
+    return (
+        <div className={span ? "col-span-2" : ""}>
+            <p className="text-[11px] text-neutral-400 mb-0.5 uppercase tracking-wide">{label}</p>
+            <p className="text-sm font-medium text-neutral-800">{value}</p>
         </div>
     );
 };

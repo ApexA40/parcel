@@ -214,7 +214,7 @@
 //           pod: false,
 //           delivered: false,
 //           parcelAssigned: false,
-//           fragile: false,
+//           fragile: parcelData.fragile || false,
 //         };
 
 //         return frontdeskService.addParcel(parcelRequest);
@@ -387,9 +387,11 @@ import { useState, useEffect } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { InfoSection } from "./sections/InfoSection";
 import frontdeskService from "../../services/frontdeskService";
+import type { DeliveryLocation } from "../../components/DeliveryLocationPicker";
+import type { DeliveryPricingInfo } from "./sections/InfoSection";
 import authService from "../../services/authService";
 import { useToast } from "../../components/ui/toast";
-import { Package } from "lucide-react";
+import { Package, InboxIcon } from "lucide-react";
 import { Card, CardContent } from "../../components/ui/card";
 import { Button } from "../../components/ui/button";
 
@@ -401,6 +403,7 @@ interface ParcelFormData {
   senderPhone?: string;
   recipientName: string;
   recipientPhone: string;
+  alternativePhone?: string;
   receiverAddress?: string;
   itemDescription?: string;
   shelfLocation: string; // Stores shelf ID
@@ -410,6 +413,11 @@ interface ParcelFormData {
   homeDelivery?: boolean;
   deliveryCost?: number;
   hasCalled?: boolean;
+  images?: string[];
+  parcelWeight?: number;
+  deliveryLocation?: DeliveryLocation;
+  deliveryPricing?: DeliveryPricingInfo;
+  fragile?: boolean;
 }
 
 const STORAGE_KEY_PARCELS = "parcel_registration_parcels";
@@ -578,7 +586,8 @@ export const ParcelRegistration = (): JSX.Element => {
           senderPhoneNumber: parcelData.senderPhone || "", // API requires this field
           receiverName: parcelData.recipientName,
           receiverAddress: parcelData.receiverAddress || undefined,
-          recieverPhoneNumber: parcelData.recipientPhone, // Note: API has typo "reciever"
+          recieverPhoneNumber: parcelData.recipientPhone,
+          alternativePhoneNumber: parcelData.alternativePhone || undefined,
           parcelDescription: parcelData.itemDescription || undefined,
           driverName: parcelData.driverName || "",
           driverPhoneNumber: parcelData.driverPhone || "",
@@ -595,6 +604,18 @@ export const ParcelRegistration = (): JSX.Element => {
           delivered: false,
           parcelAssigned: false,
           fragile: false,
+          images: parcelData.images?.length ? parcelData.images : undefined,
+          parcelWeight: parcelData.parcelWeight || undefined,
+          // Pinned drop-off point (new backend fields, see docs/BACKEND_HANDOFF.md)
+          ...(parcelData.homeDelivery && parcelData.deliveryLocation ? {
+            receiverLatitude: parcelData.deliveryLocation.lat,
+            receiverLongitude: parcelData.deliveryLocation.lng,
+            receiverLocationName: parcelData.deliveryLocation.name,
+            receiverPlaceId: parcelData.deliveryLocation.placeId,
+            receiverLocationSource: parcelData.deliveryLocation.source,
+          } : {}),
+          // Distance-based pricing (docs/BACKEND_TODO.md): what the table suggested and why staff changed it.
+          ...(parcelData.homeDelivery && parcelData.deliveryPricing ? parcelData.deliveryPricing : {}),
         };
 
         return frontdeskService.addParcel(parcelRequest);
@@ -668,6 +689,8 @@ export const ParcelRegistration = (): JSX.Element => {
   return (
     <div className="w-full">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+
+        <>
         {/* Session Banner - Only show if there's an active session */}
         {sessionDriver && parcels.length > 0 && (
           <Card className="mb-4 border-blue-200 bg-gradient-to-r from-blue-50 to-blue-100 ">
@@ -752,6 +775,7 @@ export const ParcelRegistration = (): JSX.Element => {
           }}
           isSaving={isSaving}
         />
+        </>
       </div>
     </div>
   );

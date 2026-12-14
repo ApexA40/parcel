@@ -13,6 +13,13 @@ interface Office {
     locationName: string;
     managerName: string;
     createdAt: number;
+    /** Station position (proposed backend field, docs/BACKEND_HANDOFF.md Part E1). */
+    latitude?: number | null;
+    longitude?: number | null;
+    /** Default charge for pickup requests at this station (proposed, handoff Part J). */
+    pickupChargeEnabled?: boolean | null;
+    pickupChargeAmount?: number | null;
+    driverPayPolicy?: "ON_COLLECTION" | "ON_ARRIVAL" | null;
 }
 
 interface Station extends Office { }
@@ -60,6 +67,7 @@ class LocationService {
             baseURL: API_BASE_URL_ADMIN,
             headers: {
                 'Content-Type': 'application/json',
+                'ngrok-skip-browser-warning': 'true',
             },
         });
 
@@ -68,6 +76,7 @@ class LocationService {
             baseURL: API_BASE_URL_OFFICES,
             headers: {
                 'Content-Type': 'application/json',
+                'ngrok-skip-browser-warning': 'true',
             },
         });
 
@@ -198,6 +207,22 @@ class LocationService {
     }
 
     /**
+     * Read one station fresh from the server (no cache), e.g. to check that a save really stuck.
+     */
+    async getStationFresh(stationId: string): Promise<Station | null> {
+        try {
+            const r = await this.apiClientOffices.get<Location[]>('/locations', { params: { _: Date.now() } });
+            for (const loc of r.data ?? []) {
+                const st = (loc.offices ?? []).find((o) => o.id === stationId);
+                if (st) return st;
+            }
+            return null;
+        } catch {
+            return null;
+        }
+    }
+
+    /**
      * Get all stations (offices) from all locations
      */
     async getAllStations(): Promise<{ success: boolean; message: string; data?: Station[] }> {
@@ -282,6 +307,23 @@ class LocationService {
                 success: false,
                 message: error.response?.data?.message || 'Failed to retrieve location. Please try again.',
             };
+        }
+    }
+
+    /**
+     * Update a station: PUT /api-admin/office/{id} (OfficeUpdateRequest). The pickup charge
+     * fields are proposed additions (handoff Part J).
+     */
+    async updateStation(
+        stationId: string,
+        data: { name?: string; address?: string; locationId?: string; managerId?: string; pickupChargeEnabled?: boolean; pickupChargeAmount?: number | null; driverPayPolicy?: "ON_COLLECTION" | "ON_ARRIVAL"; code?: string; openingHours?: string }
+    ): Promise<{ success: boolean; message: string }> {
+        try {
+            await this.apiClientAdmin.put(`/office/${stationId}`, data);
+            return { success: true, message: 'Station updated successfully' };
+        } catch (error: any) {
+            console.error('Update station error:', error);
+            return { success: false, message: error.response?.data?.message || 'Failed to update station. Please try again.' };
         }
     }
 
