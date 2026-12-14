@@ -8,8 +8,6 @@ export interface CostInputProps
   value: number | undefined;
   onChange: (value: number | undefined) => void;
   presets?: number[];
-  /** Minimum allowed value — user can type higher but not lower */
-  min?: number;
   /** When true, show a "Leave blank" button for optional costs */
   allowClear?: boolean;
   className?: string;
@@ -26,7 +24,6 @@ const CostInput = React.forwardRef<HTMLInputElement, CostInputProps>(
       value,
       onChange,
       presets = DEFAULT_PRESETS,
-      min,
       allowClear = false,
       className,
       inputClassName,
@@ -40,12 +37,12 @@ const CostInput = React.forwardRef<HTMLInputElement, CostInputProps>(
     const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
       const raw = e.target.value;
       if (raw === "") {
-        onChange(min !== undefined ? min : undefined);
+        onChange(undefined);
         return;
       }
       const num = parseInt(raw, 10);
-      if (!isNaN(num)) {
-        onChange(min !== undefined ? Math.max(num, min) : num);
+      if (!isNaN(num) && num >= 0) {
+        onChange(num);
       }
     };
 
@@ -55,7 +52,7 @@ const CostInput = React.forwardRef<HTMLInputElement, CostInputProps>(
           ref={ref}
           type="number"
           inputMode="numeric"
-          min={min ?? 0}
+          min={0}
           step={1}
           placeholder={placeholder}
           value={displayValue}
