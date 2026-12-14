@@ -26,9 +26,9 @@ const navItems = [
     { label: "Package Assignments", path: "/package-assignments", icon: ClipboardListIcon, roles: ["MANAGER", "FRONTDESK"] },
 
     // Call Center (CALLER)
-    { label: "Pre-Delivery", path: "/call-center", icon: PhoneIcon, roles: ["CALLER"] },
-    { label: "Home Delivery", path: "/call-center/home-delivery", icon: HomeIcon, roles: ["CALLER"] },
-    { label: "Post-Delivery", path: "/call-center/follow-up", icon: CheckCircleIcon, roles: ["CALLER"] },
+    // { label: "Pre-Delivery", path: "/call-center", icon: PhoneIcon, roles: ["CALLER"] },
+    // { label: "Home Delivery", path: "/call-center/home-delivery", icon: HomeIcon, roles: ["CALLER"] },
+    // { label: "Post-Delivery", path: "/call-center/follow-up", icon: CheckCircleIcon, roles: ["CALLER"] },
     { label: "Active Deliveries", path: "/active-deliveries", icon: TruckIcon, roles: ["MANAGER", "FRONTDESK",] },
     { label: "Parcel Transfer", path: "/parcel-transfer", icon: ClipboardListIcon, roles: ["FRONTDESK", "MANAGER"] },
     // Reconciliation not shown to CALLER per latest requirement

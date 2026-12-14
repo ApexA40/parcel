@@ -39,8 +39,8 @@ const navGroups: {
         items: [
             { label: "Rider Map",              path: "/admin/rider-map",         icon: MapIcon,         roles: BOTH },
             { label: "Fleet & Riders", path: "/admin/fleet", icon: Bike as unknown as React.ComponentType<{ size?: number; className?: string }>, roles: BOTH },
-            { label: "Contact Centre", path: "/cc/workspace", icon: Headphones as unknown as React.ComponentType<{ size?: number; className?: string }>, roles: BOTH },
-            { label: "HR Dashboard", path: "/hr/dashboard", icon: GraduationCap as unknown as React.ComponentType<{ size?: number; className?: string }>, roles: BOTH },
+            // { label: "Contact Centre", path: "/cc/workspace", icon: Headphones as unknown as React.ComponentType<{ size?: number; className?: string }>, roles: BOTH },
+            // { label: "HR Dashboard", path: "/hr/dashboard", icon: GraduationCap as unknown as React.ComponentType<{ size?: number; className?: string }>, roles: BOTH },
             { label: "Delivery Income",        path: "/admin/delivery-income",   icon: HandCoins,       roles: BOTH },
             { label: "Reconciliation",         path: "/admin/reconciliation",    icon: DollarSignIcon,  roles: BOTH },
             { label: "Delivery Analytics",     path: "/admin/delivery-analytics",icon: Activity,        roles: BOTH },

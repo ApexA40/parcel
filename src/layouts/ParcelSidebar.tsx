@@ -22,8 +22,8 @@ const navItems = [
     { label: "Counter Cash-up", path: "/parcel/cash-up", icon: Wallet, roles: ["MANAGER"] },
     { label: "Branch Settings", path: "/parcel/branch-settings", icon: Building2, roles: ["MANAGER"] },
     { label: "Send SMS",      path: "/parcel/sms",          icon: MessageSquareText, roles: ["MANAGER"] },
-    { label: "HR Dashboard",  path: "/hr/dashboard",        icon: Users,       roles: ["MANAGER"] },
-    { label: "My HR",         path: "/parcel/my-hr",        icon: UserRound,   roles: ["FRONTDESK", "MANAGER"] },
+    // { label: "HR Dashboard",  path: "/hr/dashboard",        icon: Users,       roles: ["MANAGER"] },
+    // { label: "My HR",         path: "/parcel/my-hr",        icon: UserRound,   roles: ["FRONTDESK", "MANAGER"] },
     { label: "Settings",      path: "/parcel/settings",     icon: Settings,    roles: ["FRONTDESK", "MANAGER"] },
     { label: "Help",          path: "/parcel/help",         icon: HelpCircle,  roles: ["FRONTDESK", "MANAGER"] },
 ];
