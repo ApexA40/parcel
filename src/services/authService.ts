@@ -179,13 +179,9 @@ class AuthService {
                 password,
             });
 
-            console.log("Phone login response:", response.data);
-
             if (response.data) {
                 const userData = response.data;
                 this.setToken(userData.token);
-                console.log("Stored token:", userData.token);
-                console.log("User data from API:", userData);
                 // Store user data in the expected format, including office information
                 this.setUser({
                     id: userData.userId,
@@ -196,8 +192,6 @@ class AuthService {
                     stationId: userData.stationId,
                     office: userData.office, // Store full office object
                 });
-
-                console.log("Stored user data:", this.getUser());
 
                 return {
                     success: true,

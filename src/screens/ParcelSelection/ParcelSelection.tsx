@@ -61,6 +61,9 @@ const ParcelCard = ({ parcel, isSelected, onToggle, onRemove, filterMode }: Parc
                     <div className="flex items-start justify-between">
                         <div className="flex items-center gap-3">
                             <button
+                                type="button"
+                                aria-label={`Select parcel ${parcel.parcelId}`}
+                                aria-pressed={isSelected}
                                 onClick={(e) => {
                                     e.stopPropagation();
                                     onToggle();
@@ -182,6 +185,8 @@ export const ParcelSelection = (): JSX.Element => {
     const [showRiderModal, setShowRiderModal] = useState(false);
     const [riders, setRiders] = useState<RiderResponse[]>([]);
     const [loadingRiders, setLoadingRiders] = useState(false);
+    // Why the rider list couldn't load, so "no riders" and "the request failed" look different.
+    const [ridersError, setRidersError] = useState<string | null>(null);
     const [selectedRider, setSelectedRider] = useState<string | null>(null);
     // Fleet rules (SOP Vol. 7): a rider needs a verified inspection and a checked-out vehicle. Empty
     // while the fleet endpoints aren't on the server, so nothing is blocked there.
@@ -312,21 +317,35 @@ export const ParcelSelection = (): JSX.Element => {
 
     const fetchRiders = async () => {
         setLoadingRiders(true);
+        setRidersError(null);
+        setRiders([]);
         try {
             const [response, readiness, fleetSettings] = await Promise.all([frontdeskService.getRiders(), fleetService.readiness(), fleetService.getSettings()]);
-            if (readiness.success && fleetSettings.success) {
-                const now = Date.now();
-                setFleetGate({ policy: fleetSettings.data.inspectionPolicy, byRider: new Map(readiness.data.map((r) => [r.riderId, evaluateReadiness(r, now, fleetSettings.data)])) });
-            } else setFleetGate(null);
+            // The fleet check only marks riders as cleared or not. Whatever the fleet answer looks like,
+            // it must never stop the rider list from showing.
+            try {
+                if (readiness.success && fleetSettings.success && Array.isArray(readiness.data) && fleetSettings.data) {
+                    const now = Date.now();
+                    const byRider = new Map<string, Readiness>();
+                    readiness.data.forEach((r) => { if (r?.riderId) byRider.set(r.riderId, evaluateReadiness(r, now, fleetSettings.data)); });
+                    setFleetGate({ policy: fleetSettings.data.inspectionPolicy, byRider });
+                } else setFleetGate(null);
+            } catch (e) {
+                console.error("Couldn't read the fleet readiness; riders are shown without it:", e);
+                setFleetGate(null);
+            }
 
-            if (response.success && response.data) {
+            if (response.success && Array.isArray(response.data)) {
                 setRiders(response.data as RiderResponse[]);
+            } else if (response.success) {
+                console.error("Unexpected rider list from GET /api-frontdesk/riders/office:", response.data);
+                setRidersError("The server sent the rider list in an unexpected format.");
             } else {
-                showToast(response.message || "Failed to load riders", "error");
+                setRidersError(response.message || "Failed to load riders.");
             }
         } catch (error) {
             console.error("Failed to fetch riders:", error);
-            showToast("Failed to load riders. Please try again.", "error");
+            setRidersError("Failed to load riders. Please try again.");
         } finally {
             setLoadingRiders(false);
         }
@@ -338,9 +357,14 @@ export const ParcelSelection = (): JSX.Element => {
             return;
         }
         const gate = fleetGate?.byRider.get(selectedRider);
+        let overrideReason: string | undefined;
         if (gate && !gate.ready) {
             if (fleetGate!.policy === "BLOCK") { showToast(`${selectedRiderData?.name ?? "This rider"} can't take parcels yet: ${gate.blockers.join("; ")}.`, "error"); return; }
-            if (!window.confirm(`${selectedRiderData?.name ?? "This rider"} isn't cleared to ride: ${gate.blockers.join("; ")}.\n\nAssign anyway?`)) return;
+            // "Warn only": the manager gives a reason to go ahead, and it's kept on record (overrideReason).
+            const reason = window.prompt(`${selectedRiderData?.name ?? "This rider"} isn't cleared to ride: ${gate.blockers.join("; ")}.\n\nTo assign anyway, give the reason:`);
+            if (reason === null) return;
+            if (!reason.trim()) { showToast("Give a reason to assign a rider who isn't cleared to ride", "warning"); return; }
+            overrideReason = reason.trim();
         }
         // One request at a time, even on a fast double click.
         if (submitLock.current) return;
@@ -375,7 +399,7 @@ export const ParcelSelection = (): JSX.Element => {
 
             const parcelIds = wanted.filter((id) => free.includes(id));
             const response = await frontdeskService.assignParcelsToRider(
-                selectedRider, parcelIds, routePlan && routePlan.order.length ? toAssignmentPlan(routePlan) : undefined
+                selectedRider, parcelIds, routePlan && routePlan.order.length ? toAssignmentPlan(routePlan) : undefined, overrideReason
             );
 
             if (response.success) {
@@ -616,9 +640,11 @@ export const ParcelSelection = (): JSX.Element => {
 
                             {riderStep === "plan" ? (
                                 <div className="flex flex-col gap-4">
-                                    <p className="text-sm text-[#5d5d5d]">
-                                        The best order to deliver these parcels, starting and ending at the station. Move stops up or down if needed, then assign.
-                                    </p>
+                                    {parcelsToPlan.some((p) => p.receiverLatitude != null && p.receiverLongitude != null) && (
+                                        <p className="text-sm text-[#5d5d5d]">
+                                            The best order to deliver these parcels, starting and ending at the station. Move stops up or down if needed, then assign.
+                                        </p>
+                                    )}
                                     <RoutePlanPanel
                                         parcels={parcelsToPlan}
                                         station={station}
@@ -649,18 +675,32 @@ export const ParcelSelection = (): JSX.Element => {
                                 <p className="text-sm text-[#5d5d5d]">
                                     Select an available rider for the selected parcels
                                 </p>
+                                {!loadingRiders && fleetGate?.policy === "BLOCK" && riders.length > 0 && riders.some((r) => fleetGate.byRider.get(r.userId)?.ready === false) && (
+                                    <div role="note" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                                        {riders.every((r) => fleetGate.byRider.get(r.userId)?.ready === false) ? "No rider can take parcels right now" : "Some riders can't take parcels right now"}
+                                        {" "}because of the fleet rule: a rider needs a vehicle checked out and today's inspection verified (Fleet → Today).
+                                        An admin can switch the rule to "Warn only" in Fleet → Rules to allow assignments with a reason.
+                                    </div>
+                                )}
 
                                 {loadingRiders ? (
                                     <div className="text-center py-8">
                                         <Loader className="w-12 h-12 text-[#ea690c] mx-auto mb-4 animate-spin" />
                                         <p className="text-neutral-700 font-medium">Loading riders...</p>
                                     </div>
+                                ) : ridersError ? (
+                                    <div role="alert" className="text-center py-8">
+                                        <AlertCircleIcon className="w-12 h-12 text-red-400 mx-auto mb-4" />
+                                        <p className="text-neutral-700 font-medium">Couldn't load the riders</p>
+                                        <p className="text-sm text-[#5d5d5d] mt-2">{ridersError}</p>
+                                        <Button onClick={fetchRiders} variant="outline" className="mt-4 border border-[#d1d1d1]">Try again</Button>
+                                    </div>
                                 ) : riders.length === 0 ? (
                                     <div className="text-center py-8">
                                         <AlertCircleIcon className="w-12 h-12 text-[#9a9a9a] mx-auto mb-4 opacity-50" />
                                         <p className="text-neutral-700 font-medium">No riders available</p>
                                         <p className="text-sm text-[#5d5d5d] mt-2">
-                                            Please add riders to this station first
+                                            No rider at this station is marked available on the server right now
                                         </p>
                                     </div>
                                 ) : (
