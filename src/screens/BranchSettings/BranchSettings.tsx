@@ -549,8 +549,8 @@ const ChargesPanel = () => {
 
     const save = async () => {
         const value = amount.trim() === "" ? null : Number(amount);
-        if (enabled && (value === null || !Number.isFinite(value) || value < 10)) {
-            showToast("Pickup charge must be at least GHC 10", "error");
+        if (enabled && (value === null || !Number.isFinite(value) || value <= 0)) {
+            showToast("Enter the minimum pickup charge, or switch it off", "error");
             return;
         }
         setSaving(true);
@@ -578,8 +578,8 @@ const ChargesPanel = () => {
             <div>
                 <h2 className="text-base font-semibold text-neutral-900">Minimum pickup charge</h2>
                 <p className="text-sm text-[#5d5d5d] mt-1">
-                    The amount filled in automatically when staff at {userOfficeName ?? "this station"} create a Pickup Request
-                    (a rider collecting a parcel from a sender). Staff can still change it on a request.
+                    The lowest amount staff at {userOfficeName ?? "this station"} can charge on a Pickup Request
+                    (a rider collecting a parcel from a sender). It's filled in automatically, and staff can charge more on a request.
                 </p>
             </div>
             <div className="flex items-center justify-between gap-4 rounded-xl border border-[#e3e3e3] p-4">
@@ -591,15 +591,16 @@ const ChargesPanel = () => {
             </div>
             {enabled && (
                 <div>
-                    <Label className={labelCls}>Amount per pickup (GHC)</Label>
+                    <Label htmlFor="station-pickup-minimum" className={labelCls}>Minimum charge per pickup (GHC)</Label>
                     <Input
-                        type="number" min="10" step="0.5" inputMode="decimal"
+                        id="station-pickup-minimum"
+                        type="number" min="0" step="0.5" inputMode="decimal"
                         value={amount}
                         onChange={(e) => setAmount(e.target.value)}
                         placeholder="e.g. 10"
                         className={cn(inputCls, "w-48")}
                     />
-                    <p className={hintCls}>Minimum charge is GHC 10.</p>
+                    <p className={hintCls}>Staff can't charge less than this for a pickup.</p>
                 </div>
             )}
             {API_V2 && (

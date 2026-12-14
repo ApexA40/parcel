@@ -43,7 +43,8 @@ const CostInput = React.forwardRef<HTMLInputElement, CostInputProps>(
         return;
       }
       const num = parseInt(raw, 10);
-      if (!isNaN(num) && num >= min) {
+      // Accept amounts below `min` while typing (to type 15 the box holds 1 first); the form checks the minimum on submit.
+      if (!isNaN(num) && num >= 0) {
         onChange(num);
       }
     };
