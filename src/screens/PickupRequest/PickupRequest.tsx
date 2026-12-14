@@ -33,7 +33,7 @@ export interface PickupRequestFormData {
   deliveryCost?: number;
 }
 
-const PICKUP_COST_MIN = 10;
+// The pickup minimum is the station's own charge (Branch Settings → Charges), not a fixed amount.
 const DELIVERY_COST_MIN = 10;
 
 const initialFormState: PickupRequestFormData = {
@@ -46,7 +46,8 @@ const initialFormState: PickupRequestFormData = {
   parcelDescription: "",
   itemValue: undefined,
   specialInstructions: "",
-  pickupCost: PICKUP_COST_MIN,
+  // Left empty so the station's pickup charge fills it in once the station's settings load.
+  pickupCost: undefined,
   deliveryCost: DELIVERY_COST_MIN,
 };
 
@@ -60,6 +61,8 @@ export const PickupRequest = (): JSX.Element => {
   const chargeMode: "manual" | "off" | "on" =
     station?.pickupChargeEnabled === true ? "on" : station?.pickupChargeEnabled === false ? "off" : "manual";
   const stationCharge = chargeMode === "on" ? Number(station?.pickupChargeAmount ?? 0) : undefined;
+  // The station charge is the minimum: staff can charge more on a request, not less. Blank means "decide later".
+  const pickupBelowMinimum = stationCharge !== undefined && form.pickupCost !== undefined && form.pickupCost < stationCharge;
   const freshForm = (): PickupRequestFormData => ({
     ...initialFormState,
     pickupCost: chargeMode === "on" ? stationCharge : chargeMode === "off" ? 0 : undefined,
@@ -133,6 +136,14 @@ export const PickupRequest = (): JSX.Element => {
     }
     if (!form.parcelDescription?.trim()) {
       showToast("Parcel description is required", "error");
+      return false;
+    }
+    if (pickupBelowMinimum) {
+      showToast(`Pickup cost can't be less than this station's minimum of GHC ${stationCharge!.toFixed(2)}`, "error");
+      return false;
+    }
+    if (form.deliveryCost !== undefined && form.deliveryCost < DELIVERY_COST_MIN) {
+      showToast(`Delivery cost must be at least GHC ${DELIVERY_COST_MIN}`, "error");
       return false;
     }
     return true;
@@ -430,16 +441,20 @@ export const PickupRequest = (): JSX.Element => {
                       value={form.pickupCost}
                       onChange={(v) => updateField("pickupCost", v)}
                       placeholder="Optional"
-                      min={10}
+                      min={stationCharge ?? 0}
                       allowClear
                       className="mt-1"
                       inputClassName="border border-[#d1d1d1] h-9 text-sm"
                     />
                     {chargeMode === "on" && (
-                      <p className="text-[11px] text-gray-500 mt-1">
-                        {form.pickupCost === stationCharge
-                          ? `Station pickup charge (GHC ${stationCharge!.toFixed(2)}), set in Branch Settings. You can change it for this request.`
-                          : `Changed from the station charge of GHC ${stationCharge!.toFixed(2)}.`}
+                      <p className={`text-[11px] mt-1 ${pickupBelowMinimum ? "text-red-600" : "text-gray-500"}`}>
+                        {pickupBelowMinimum
+                          ? `Below this station's minimum pickup charge of GHC ${stationCharge!.toFixed(2)}, set in Branch Settings.`
+                          : form.pickupCost === undefined
+                          ? `Left blank, to be set later. This station's minimum is GHC ${stationCharge!.toFixed(2)}.`
+                          : form.pickupCost === stationCharge
+                          ? `This station's minimum pickup charge (GHC ${stationCharge!.toFixed(2)}), set in Branch Settings. You can charge more for this request.`
+                          : `Raised from the station's minimum of GHC ${stationCharge!.toFixed(2)}.`}
                       </p>
                     )}
                   </div>
@@ -451,7 +466,7 @@ export const PickupRequest = (): JSX.Element => {
                       value={form.deliveryCost}
                       onChange={(v) => updateField("deliveryCost", v)}
                       placeholder="Optional"
-                      min={10}
+                      min={DELIVERY_COST_MIN}
                       allowClear
                       className="mt-1"
                       inputClassName="border border-[#d1d1d1] h-9 text-sm"

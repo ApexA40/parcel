@@ -18,6 +18,7 @@ import { BarChart } from '@mui/x-charts/BarChart';
 import { LineChart } from '@mui/x-charts/LineChart';
 import adminService, { DashboardStats } from '../../../services/adminService';
 import { useLocation } from '../../../contexts/LocationContext';
+import { SectionErrorBoundary } from '../../../components/SectionErrorBoundary';
 
 const HrChartsSection = lazy(() => import('../../People/HrChartsSection').then((m) => ({ default: m.HrChartsSection })));
 
@@ -538,7 +539,7 @@ const AdminStatistics: React.FC = () => {
           </div>
         )}
 
-        <Suspense fallback={<div className="py-8 text-center text-sm text-gray-500" role="status">Loading people &amp; training charts…</div>}><HrChartsSection officeId={officeId || undefined} /></Suspense>
+        <SectionErrorBoundary title="People &amp; training"><Suspense fallback={<div className="py-8 text-center text-sm text-gray-500" role="status">Loading people &amp; training charts…</div>}><HrChartsSection officeId={officeId || undefined} /></Suspense></SectionErrorBoundary>
       </div>
     </div>
   );

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { datesToMillis, employeeIdsIn, normalizeCriticalRole, normalizeExit, normalizeMovement, normalizeSession, toMillis, type NameLookup } from "./peopleNormalize";
+import { datesToMillis, employeeIdsIn, normalizeCriticalRole, normalizeExit, normalizeMovement, normalizeOverview, normalizeSession, toMillis, type NameLookup } from "./peopleNormalize";
 
 const n: NameLookup = {
     employee: (id) => ({ e1: "Ama Mensah", e2: "Kojo Badu", e3: "Yaw Owusu" } as Record<string, string>)[id ?? ""],
@@ -56,5 +56,29 @@ describe("date-only fields", () => {
     it("keeps numbers and returns the same object when nothing changes", () => {
         const x = { startDate: 1700000000000, list: [{ finalDay: 1 }] };
         expect(datesToMillis(x)).toBe(x);
+    });
+});
+
+describe("HR overview from the server", () => {
+    it("fills in the parts the server leaves out, so the dashboards don't crash", () => {
+        const o = normalizeOverview({ headcount: 12, byRole: { RIDER: 5 }, training: { required: 4 } });
+        expect(o.headcount).toBe(12);
+        expect(o.byRole).toEqual({ RIDER: 5 });
+        expect(o.attendance30).toEqual({ attendanceRate: null, punctualityRate: null, absences: 0, lates: 0 });
+        expect(o.training).toEqual({ required: 4, authorised: 0, assessed: 0, passed: 0 });
+        expect(o.attention.untrainedWorking).toEqual([]);
+        expect(o.attention.lateToday).toBe(0);
+        expect(o.charts).toBeUndefined();
+    });
+    it("keeps what the server sends", () => {
+        const o = normalizeOverview({ attendance30: { attendanceRate: 0.93, punctualityRate: 0.8, absences: 2, lates: 5 }, charts: { attendanceByDay: [{ date: "x" }] }, attention: { watchOpen: 3 } });
+        expect(o.attendance30.attendanceRate).toBe(0.93);
+        expect(o.attendance30.lates).toBe(5);
+        expect(o.charts?.attendanceByDay).toHaveLength(1);
+        expect(o.charts?.reviewBands).toEqual([]);
+        expect(o.attention.watchOpen).toBe(3);
+    });
+    it("copes with an empty answer", () => {
+        expect(normalizeOverview(null).attendance30.absences).toBe(0);
     });
 });
