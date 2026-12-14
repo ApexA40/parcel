@@ -14,6 +14,8 @@ interface AuthResponse {
     name: string;
     phoneNumber: string;
     role: string;
+    /** Extra roles for people who hold more than one (Ticketing Hub). Not sent by older backends. */
+    roles?: string[];
     token: string;
     userId: string;
     stationId?: string;
@@ -134,6 +136,7 @@ class AuthService {
                     email: userData.email || email,
                     phoneNumber: userData.phoneNumber,
                     role: userData.role,
+                    roles: userData.roles ?? [],
                     stationId: userData.stationId,
                     office: userData.office, // Store full office object
                 });
@@ -149,6 +152,7 @@ class AuthService {
                             email: userData.email || email,
                             phoneNumber: userData.phoneNumber,
                             role: userData.role,
+                            roles: userData.roles ?? [],
                             stationId: userData.stationId,
                             office: userData.office,
                         }
@@ -189,6 +193,7 @@ class AuthService {
                     email: userData.email || '',
                     phoneNumber: userData.phoneNumber,
                     role: userData.role,
+                    roles: userData.roles ?? [],
                     stationId: userData.stationId,
                     office: userData.office, // Store full office object
                 });
@@ -204,6 +209,7 @@ class AuthService {
                             email: userData.email || '',
                             phoneNumber: userData.phoneNumber,
                             role: userData.role,
+                            roles: userData.roles ?? [],
                             stationId: userData.stationId,
                             office: userData.office,
                         }

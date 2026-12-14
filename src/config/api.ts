@@ -16,6 +16,7 @@ export const API_ENDPOINTS = {
     VENDOR: `${API_BASE_URL}/api-vendor`,
     TRACKING: `${API_BASE_URL}/api-tracking`,
     COMPANY: `${API_BASE_URL}/api-company`,
+    TICKETING: `${API_BASE_URL}/api-ticketing`,
 };
 
 /**

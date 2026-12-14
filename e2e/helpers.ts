@@ -7,6 +7,10 @@ export const USERS = {
     frontdesk: "0200000003",
     agent: "0200000004",
     rider: "0200000005",
+    // Ticketing Hub (sample bus company)
+    stationMaster: "0200000010",
+    ticketOfficer: "0200000011",
+    finance: "0200000014",
 } as const;
 
 export const login = async (page: Page, who: keyof typeof USERS) => {

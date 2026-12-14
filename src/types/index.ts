@@ -2,7 +2,8 @@
  * Standardized TypeScript interfaces for Parcel Management System
  */
 
-export type UserRole = "SUPER_ADMIN" | "ADMIN" | "MANAGER" | "FRONTDESK" | "RIDER" | "CALLER" | "VENDOR";
+export type UserRole = "SUPER_ADMIN" | "ADMIN" | "MANAGER" | "FRONTDESK" | "RIDER" | "CALLER" | "VENDOR"
+    | "STATION_MASTER" | "TICKET_OFFICER" | "BOARDING_OFFICER" | "TRANSPORT_DRIVER" | "FINANCE_OFFICER" | "AUDITOR";
 
 export type ParcelStatus =
     | "registered"

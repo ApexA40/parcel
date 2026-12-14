@@ -13,9 +13,11 @@ export type BackendRole = "ADMIN" | "MANAGER" | "FRONTDESK" | "RIDER" | "CALLCEN
 /**
  * Backend department values. MANAGER is assigned automatically by the
  * system when a company registers (the tenant's first ADMIN) — never
- * offered as a choice here, only PARCELHUB / DELIVERYHUB are.
+ * offered as a choice here, only PARCELHUB / DELIVERYHUB / TICKETINGHUB are.
+ * TICKETINGHUB is offered only once the Ticketing Hub is switched on (TICKETING_LIVE), because the
+ * backend must accept it first (docs/TICKETING_BACKEND_HANDOVER.md).
  */
-export type DepartmentRole = "PARCELHUB" | "DELIVERYHUB";
+export type DepartmentRole = "PARCELHUB" | "DELIVERYHUB" | "TICKETINGHUB";
 
 /** Convert app/UI role to the value expected by the backend API */
 export const toBackendRole = (role: string): BackendRole => {

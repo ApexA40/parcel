@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Menu, BellIcon, SettingsIcon, ChevronDownIcon, HelpCircleIcon, LogOut, Moon, Sun, Package, Truck } from "lucide-react";
+import { Menu, BellIcon, SettingsIcon, ChevronDownIcon, HelpCircleIcon, LogOut, Moon, Sun, Package, Truck, Ticket, LayoutDashboard, type LucideIcon } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Avatar, AvatarFallback, AvatarImage } from "../components/ui/avatar";
 import { Badge } from "../components/ui/badge";
@@ -9,6 +9,8 @@ import { useTheme } from "../contexts/ThemeContext";
 import { API_V2 } from "../config/api";
 import { HR_SECTIONS } from "../screens/People/hrSections";
 import { CC_SECTIONS } from "../screens/Contact/ccSections";
+import { TICKETING_SECTIONS } from "../screens/Ticketing/ticketingSections";
+import { TICKETING_LIVE, canEnterTicketing, rolesOf } from "../utils/ticketingRules";
 import { confirmLogout } from "../utils/unsavedGuard";
 
 interface NavbarProps {
@@ -93,7 +95,21 @@ const routeTitles: Record<string, { title: string; description: string }> = {
     "/parcel-sms-success": { title: "SMS Sent Successfully", description: "Parcel registration completed" },
 };
 
+/**
+ * The workspaces a person can switch between from the account menu. Each remembers the last page visited
+ * (localStorage `pf_last_<key>`), so switching back returns to where you were.
+ */
+interface Hub { key: string; label: string; prefix: string; home: string; icon: LucideIcon; allowed: (roles: string[]) => boolean }
+const HUBS: Hub[] = [
+    { key: "parcel", label: "Parcel Hub", prefix: "/parcel", home: "/parcel/intake", icon: Package, allowed: (r) => r.includes("MANAGER") },
+    { key: "delivery", label: "Delivery Hub", prefix: "/delivery", home: "/delivery/assignments", icon: Truck, allowed: (r) => r.includes("MANAGER") },
+    { key: "ticketing", label: "Ticketing Hub", prefix: "/ticketing", home: "/ticketing/overview", icon: Ticket, allowed: (r) => TICKETING_LIVE && canEnterTicketing(r) },
+    { key: "admin", label: "Admin dashboard", prefix: "/admin", home: "/admin/dashboard", icon: LayoutDashboard, allowed: (r) => r.includes("ADMIN") || r.includes("SUPER_ADMIN") },
+];
+
 const getAccountMenuItems = (pathname: string) => {
+    // Ticketing staff have no Parcel Hub pages, so their settings and help pages arrive with later phases.
+    if (pathname.startsWith("/ticketing")) return [];
     const isAdmin = pathname.startsWith("/admin");
     const isDelivery = pathname.startsWith("/delivery");
     const prefix = isAdmin ? "/parcel" : isDelivery ? "/delivery" : "/parcel";
@@ -112,32 +128,26 @@ export const Navbar: React.FC<NavbarProps> = ({ onMenuClick }) => {
     const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
     const menuRef = useRef<HTMLDivElement>(null);
 
-    const hrSection = HR_SECTIONS.find((s) => location.pathname === `/hr/${s.key}`) ?? CC_SECTIONS.find((s) => location.pathname === `/cc/${s.key}`);
+    const hrSection = HR_SECTIONS.find((s) => location.pathname === `/hr/${s.key}`) ?? CC_SECTIONS.find((s) => location.pathname === `/cc/${s.key}`)
+        ?? TICKETING_SECTIONS.find((s) => location.pathname === `/ticketing/${s.key}`);
     const routeInfo = routeTitles[location.pathname] || (hrSection && { title: hrSection.title, description: hrSection.description }) || {
         title: "Parcel Management",
         description: "Manage parcel operations",
     };
     const accountMenuItems = getAccountMenuItems(location.pathname);
 
-    const isParcelShell = location.pathname.startsWith("/parcel");
-    const isDeliveryShell = location.pathname.startsWith("/delivery");
-    const showShellSwitcher = currentUser?.role === "MANAGER";
+    // Which hub we're in (from the URL), and the other hubs this person may switch to.
+    const roles = rolesOf(currentUser);
+    const currentHub = HUBS.find((h) => location.pathname.startsWith(h.prefix));
+    // Admins only see the switcher in the admin shell and the Ticketing Hub, as before this hub existed.
+    const otherHubs = currentHub ? HUBS.filter((h) => h !== currentHub && h.allowed(roles)) : [];
 
-    const switchShell = () => {
-        if (isParcelShell) {
-            const last = localStorage.getItem("pf_last_delivery") || "/delivery/assignments";
-            navigate(last);
-        } else {
-            const last = localStorage.getItem("pf_last_parcel") || "/parcel/intake";
-            navigate(last);
-        }
-    };
+    const switchTo = (hub: Hub) => navigate(localStorage.getItem(`pf_last_${hub.key}`) || hub.home);
 
-    // Persist last visited path per shell
+    // Persist last visited path per hub
     useEffect(() => {
-        if (isParcelShell) localStorage.setItem("pf_last_parcel", location.pathname);
-        if (isDeliveryShell) localStorage.setItem("pf_last_delivery", location.pathname);
-    }, [location.pathname, isParcelShell, isDeliveryShell]);
+        if (currentHub) localStorage.setItem(`pf_last_${currentHub.key}`, location.pathname);
+    }, [location.pathname, currentHub]);
 
     useEffect(() => {
         const handleClickOutside = (event: MouseEvent) => {
@@ -269,6 +279,8 @@ export const Navbar: React.FC<NavbarProps> = ({ onMenuClick }) => {
                                     variant="ghost"
                                     size="icon"
                                     className="w-5 h-5 p-0 hover:opacity-70 transition-opacity"
+                                    aria-label="Account menu"
+                                    aria-expanded={showAccountMenu}
                                     onClick={() => setShowAccountMenu(!showAccountMenu)}
                                 >
                                     <ChevronDownIcon className={`w-4 h-4 text-[#5d5d5d] transition-transform duration-200 ${showAccountMenu ? 'rotate-180' : ''}`} />
@@ -304,21 +316,19 @@ export const Navbar: React.FC<NavbarProps> = ({ onMenuClick }) => {
 
                                         {/* Menu Items */}
                                         <div className="p-2">
-                                            {showShellSwitcher && (
-                                                <button
-                                                    onClick={() => { switchShell(); setShowAccountMenu(false); }}
-                                                    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-neutral-700 dark:text-gray-300 hover:bg-orange-50 dark:hover:bg-orange-900/20 transition-colors mb-1"
-                                                >
-                                                    {isParcelShell ? (
-                                                        <Truck className="w-4 h-4 text-[#ea690c]" />
-                                                    ) : (
-                                                        <Package className="w-4 h-4 text-[#ea690c]" />
-                                                    )}
-                                                    <span className="text-sm font-medium">
-                                                        {isParcelShell ? "Switch to Delivery Hub" : "Switch to Parcel Hub"}
-                                                    </span>
-                                                </button>
-                                            )}
+                                            {otherHubs.map((hub) => {
+                                                const HubIcon = hub.icon;
+                                                return (
+                                                    <button
+                                                        key={hub.key}
+                                                        onClick={() => { switchTo(hub); setShowAccountMenu(false); }}
+                                                        className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-neutral-700 dark:text-gray-300 hover:bg-orange-50 dark:hover:bg-orange-900/20 transition-colors mb-1"
+                                                    >
+                                                        <HubIcon className="w-4 h-4 text-[#ea690c]" />
+                                                        <span className="text-sm font-medium">Switch to {hub.label}</span>
+                                                    </button>
+                                                );
+                                            })}
                                             <div className="font-semibold text-neutral-800 dark:text-gray-300 text-xs px-3 py-2 mb-1 uppercase tracking-wide text-[#5d5d5d] dark:text-gray-400">
                                                 My Account
                                             </div>
