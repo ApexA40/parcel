@@ -6,7 +6,7 @@
  */
 import { QRCodeSVG } from "qrcode.react";
 import { money } from "../Fleet/fleetUi";
-import type { Booking, Route, SeatNumbering } from "../../utils/ticketingRules";
+import type { Booking, Luggage, Route, SeatNumbering } from "../../utils/ticketingRules";
 import { stopTime } from "../../utils/ticketingRules";
 import type { Trip } from "../../utils/ticketingRules";
 
@@ -62,12 +62,40 @@ export const TicketSlip = ({ booking: b, trip, route, vehicleReg, numbering = "N
     );
 };
 
-/** A row of slips on screen that also prints on its own. */
-export const PrintableTickets = ({ slips }: { slips: SlipData[] }) => (
+/** A row of slips on screen that also prints on its own. `skipPrint` leaves them out while a luggage tag prints. */
+export const PrintableTickets = ({ slips, skipPrint }: { slips: SlipData[]; skipPrint?: boolean }) => (
     <>
         <style>{PRINT_CSS}</style>
-        <div className="ticket-print flex flex-wrap gap-3">
+        <div className={`ticket-print flex flex-wrap gap-3 ${skipPrint ? "print:hidden" : ""}`}>
             {slips.map((s) => <TicketSlip key={s.booking.id} {...s} />)}
         </div>
     </>
 );
+
+/**
+ * The luggage tag (ticketing officer US-06): tied to the bag, linked to the ticket by its reference. Its QR code
+ * holds the tag, which the boarding officer scans on Luggage handover. Only shows when printing.
+ */
+export const PrintableLuggageTag = ({ luggage: l, booking: b, route, departureAt, operatorName }: { luggage: Luggage; booking: Booking; route: Route; departureAt: number; operatorName: string }) => {
+    const to = route.stops.find((s) => s.id === b.toStopId);
+    return (
+        <>
+            <style>{PRINT_CSS}</style>
+            <div className="ticket-print hidden print:block">
+                <article className="ticket-slip w-[72mm] bg-white p-3 font-mono text-[11px] leading-snug text-black" aria-label={`Luggage tag ${l.tag}`}>
+                    <header className="text-center"><div className="text-sm font-bold">{operatorName}</div><div>LUGGAGE TAG</div></header>
+                    <div className="my-2 flex justify-center"><QRCodeSVG value={l.tag} size={110} level="M" includeMargin={false} /></div>
+                    <div className="text-center text-lg font-bold tracking-wider">{l.tag}</div>
+                    <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-2">
+                        <dt>To</dt><dd className="font-bold">{to?.name}</dd>
+                        <dt>Leaves</dt><dd>{when(departureAt)}</dd>
+                        <dt>Ticket</dt><dd>{b.ref}</dd>
+                        <dt>Passenger</dt><dd>{b.passenger.name}</dd>
+                        <dt>Item</dt><dd>{l.description} · {l.weightKg} kg</dd>
+                    </dl>
+                    <p className="mt-2 border-t border-dashed border-black pt-1 text-center text-[10px]">Handed over only against the matching ticket.</p>
+                </article>
+            </div>
+        </>
+    );
+};

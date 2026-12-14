@@ -464,6 +464,16 @@ describe("ticketing sample backend", () => {
             expect((await finance().get("/finance/statements")).data[0].id).toBe(saved.id);
         });
 
+        it("shows the admin each terminal's trips, seats sold and money, and nobody else", async () => {
+            expect((await err(finance().get("/performance"))).status).toBe(403);
+            const perf = (await client("admin").get("/performance")).data;
+            const acc = perf.rows.find((r: any) => r.terminal.code === "ACC");
+            expect(acc.trips).toBeGreaterThan(0);
+            expect(acc.seatsSold).toBeGreaterThan(0);
+            expect(acc.occupancyPct).toBeGreaterThan(0);
+            expect(acc.net).toBe(Math.round((acc.sales + acc.refunds) * 100) / 100);
+        });
+
         it("settles with the levy and owner share the company admin set, and M&M's commission", async () => {
             const admin = client("admin");
             const p = (await admin.get("/policy")).data;
@@ -497,6 +507,34 @@ describe("ticketing sample backend", () => {
             expect((await err(client("superadmin").post("/platform/operators", { name: "Dup", code: "SEX" }))).status).toBe(400);
             expect((await client("admin").get("/platform/fees")).data.onlineFeePerSeat).toBe(2);
             expect((await err(client("admin").put("/platform/fees", {}))).status).toBe(403);
+        });
+
+        it("lets passengers compare two companies, books with the right one, and keeps each company's records apart", async () => {
+            const p = await anon();
+            const offers = (await p.get("/search", { params: { from: "Accra (Kaneshie)", to: "Kumasi (Asafo)", date: tomorrow(), passengers: 1 } })).data;
+            expect(new Set(offers.map((o: any) => o.operatorName))).toEqual(new Set(["Sample Express", "Coastal Line"]));
+            const o = offers.find((x: any) => x.operatorName === "Coastal Line");
+            expect(o).toMatchObject({ fare: 135, fee: 2.5 });
+            const seat = (await p.get(`/trips/${o.tripId}/seats`)).data.seats.find((x: any) => x.free).label;
+            const h = (await p.post("/holds", { tripId: o.tripId, fromStopId: o.fromStopId, toStopId: o.toStopId, seats: [seat] })).data;
+            const pay = (await p.post("/payments", { bookingIds: h.bookingIds, passengers: [{ name: "Ama Coast", phone: "0209997771" }], method: "CARD" })).data;
+            expect(pay.amount).toBe(137.5);
+            const { ticketingState: S } = await import("./ticketingMock");
+            const now = Date.now;
+            Date.now = () => now() + 5_000; // card payments confirm after 3 seconds in the sample
+            const done = (await p.get(`/payments/${pay.paymentId}`)).data;
+            Date.now = now;
+            expect(done.status).toBe("SUCCESS");
+            const ref = done.tickets[0].booking.ref;
+            expect(done.tickets[0].operatorName).toBe("Coastal Line");
+            // Sample Express's staff can't find Coastal Line's passenger (platform US-04).
+            expect((await client("admin").get("/bookings", { params: { q: ref } })).data).toEqual([]);
+            expect(S.bookings.some((b) => b.ref === ref)).toBe(false);
+            // The passenger can still find it, and the platform sees both companies' tickets.
+            expect((await p.get("/booking", { params: { ref, phone: "0209997771" } })).data.operatorName).toBe("Coastal Line");
+            const rows = (await client("superadmin").get("/platform/operators")).data;
+            expect(rows.find((r: any) => r.operator.code === "CLN").tickets).toBeGreaterThan(0);
+            expect(rows.find((r: any) => r.operator.code === "SEX").fees.onlineFeePerSeat).toBe(2);
         });
 
         it("books online without signing in: fare plus fee, paid by Mobile Money, ticket with QR", async () => {

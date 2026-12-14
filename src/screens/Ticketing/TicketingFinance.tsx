@@ -23,14 +23,14 @@ const useCanChange = () => {
 const methodWord = (m: string) => (m === "MOMO" ? "Mobile Money" : m === "COMPLIMENTARY" ? "Free" : m.charAt(0) + m.slice(1).toLowerCase());
 
 /** From and to dates, both included. */
-const PeriodPicker = ({ value, onChange, children }: { value: Required<Period>; onChange: (p: Required<Period>) => void; children?: ReactNode }) => (
+export const PeriodPicker = ({ value, onChange, children }: { value: Required<Period>; onChange: (p: Required<Period>) => void; children?: ReactNode }) => (
     <div className="flex flex-wrap items-end gap-3 p-4">
         <Field label="From"><Input type="date" value={value.from} max={value.to} onChange={(e) => onChange({ ...value, from: e.target.value })} /></Field>
         <Field label="To"><Input type="date" value={value.to} min={value.from} onChange={(e) => onChange({ ...value, to: e.target.value })} /></Field>
         {children}
     </div>
 );
-const usePeriod = () => useState<Required<Period>>({ from: localDate(), to: localDate() });
+export const usePeriod = () => useState<Required<Period>>({ from: localDate(), to: localDate() });
 
 // ── Reconciliation ──────────────────────────────────────────────
 export const TicketingReconciliation = () => {

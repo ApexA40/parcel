@@ -4,15 +4,15 @@
  *
  * Only ticketing officers change bookings, because changes can take money. Station masters and admins can look.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Briefcase, MessageSquare, Printer, Search } from "lucide-react";
 import { useToast } from "../../components/ui/toast";
 import { useStation } from "../../contexts/StationContext";
 import { Btn, Card, Empty, ErrorNote, Field, Input, Loading, Modal, Pill, Select, Table, TextArea, dayTime, localDate, money, time, useLoad, useSubmit } from "../Fleet/fleetUi";
 import { ticketingService, type BookingView } from "../../services/ticketingService";
-import { BOOKING_ISSUE_LABEL, luggageCharge, rolesOf, stopTime, type TripOffer } from "../../utils/ticketingRules";
+import { BOOKING_ISSUE_LABEL, luggageCharge, rolesOf, stopTime, type Luggage, type TripOffer } from "../../utils/ticketingRules";
 import { BOOKING_TONE, BOOKING_WORD, SeatBoard, SeatLegend } from "./ticketingUi";
-import { PrintableTickets } from "./TicketSlip";
+import { PrintableLuggageTag, PrintableTickets } from "./TicketSlip";
 
 type Dialog = "seat" | "trip" | "cancel" | "luggage" | null;
 
@@ -72,6 +72,13 @@ const leaves = (v: Pick<BookingView, "route" | "trip" | "booking">) => {
 
 const BookingDetail = ({ view, canAct, onChanged }: { view: BookingView; canAct: boolean; onChanged: (v: BookingView) => void }) => {
     const [dialog, setDialog] = useState<Dialog>(null);
+    // Printing a luggage tag: put the tag on the page, print, then take it away again (see TicketSlip.tsx).
+    const [tagToPrint, setTagToPrint] = useState<Luggage | null>(null);
+    useEffect(() => {
+        if (!tagToPrint) return;
+        const t = setTimeout(() => { window.print(); setTagToPrint(null); }, 50);
+        return () => clearTimeout(t);
+    }, [tagToPrint]);
     const me = useLoad(() => ticketingService.me(), []);
     const { busy, run } = useSubmit();
     const { showToast } = useToast();
@@ -115,7 +122,10 @@ const BookingDetail = ({ view, canAct, onChanged }: { view: BookingView; canAct:
                     {view.luggage.length > 0 && (
                         <div>
                             <h3 className="mb-1 font-medium">Luggage</h3>
-                            <ul className="space-y-1">{view.luggage.map((l) => <li key={l.id}><span className="font-mono">{l.tag}</span> · {l.description} · {l.weightKg} kg · {l.charge ? money(l.charge) : "free"}{l.collected ? " · collected" : ""}</li>)}</ul>
+                            <ul className="space-y-1">{view.luggage.map((l) => (
+                                <li key={l.id} className="flex flex-wrap items-center gap-2"><span><span className="font-mono">{l.tag}</span> · {l.description} · {l.weightKg} kg · {l.charge ? money(l.charge) : "free"}{l.collected ? " · collected" : ""}</span>
+                                    {!l.collected && <Btn small kind="outline" onClick={() => setTagToPrint(l)}><Printer className="h-4 w-4" />Print tag {l.tag}</Btn>}</li>
+                            ))}</ul>
                         </div>
                     )}
                     {view.refunds.length > 0 && (
@@ -125,7 +135,8 @@ const BookingDetail = ({ view, canAct, onChanged }: { view: BookingView; canAct:
                         </div>
                     )}
                 </div>
-                {valid && me.data && <PrintableTickets slips={[{ booking: b, trip: view.trip, route: view.route, vehicleReg: view.vehicle?.regNumber, numbering: view.layout?.numbering, operatorName: me.data.operator.name }]} />}
+                {valid && me.data && <PrintableTickets skipPrint={!!tagToPrint} slips={[{ booking: b, trip: view.trip, route: view.route, vehicleReg: view.vehicle?.regNumber, numbering: view.layout?.numbering, operatorName: me.data.operator.name }]} />}
+                {tagToPrint && me.data && <PrintableLuggageTag luggage={tagToPrint} booking={b} route={view.route} departureAt={view.trip.departureAt} operatorName={me.data.operator.name} />}
             </div>
             {dialog === "seat" && <SeatDialog view={view} onClose={() => setDialog(null)} onDone={(v) => done(v, `Seat changed to ${v.booking.seatLabel}`)} />}
             {dialog === "trip" && <TripDialog view={view} onClose={() => setDialog(null)} onDone={(v) => done(v, "Ticket moved to the new trip and sent by SMS")} />}
@@ -134,7 +145,7 @@ const BookingDetail = ({ view, canAct, onChanged }: { view: BookingView; canAct:
                 setDialog(null);
                 showToast(`Luggage tag ${tag} added`, "success");
                 const r = await ticketingService.getBooking(b.id);
-                if (r.success) onChanged(r.data);
+                if (r.success) { onChanged(r.data); const added = r.data.luggage.find((l) => l.tag === tag); if (added) setTagToPrint(added); }
             }} />}
         </Card>
     );

@@ -1,11 +1,22 @@
 import { describe, expect, it } from "vitest";
 import {
+    passengerProblems,
     boardingRefusal, parseTicketCode, reconcile, settlementLines,
     buildLayout, canEnterTicketing, fareFor, holdExpired, holdExpiresAt, isTicketRef, layoutProblems, makeTicketRef, routeProblems, rolesOf, seatLabels, seatMove,
     type RouteStop,
 } from "./ticketingRules";
 
 const stop = (name: string, minutesFromStart: number, kind: RouteStop["kind"] = "BOTH"): RouteStop => ({ id: name, name, kind, minutesFromStart });
+
+describe("passenger details the company asks for", () => {
+    const rules = { nextOfKinPhone: "REQUIRED", idNumber: "REQUIRED", email: "REQUIRED" } as const;
+    it("always needs a name and phone, and the rest only when the company says so", () => {
+        expect(Object.keys(passengerProblems({ name: "Ama", phone: "0241234567" }))).toEqual([]);
+        expect(Object.keys(passengerProblems({ name: "Ama", phone: "0241234567" }, rules)).sort()).toEqual(["email", "idNumber", "nextOfKinPhone"]);
+        // Email is asked only of the first passenger in a booking.
+        expect(Object.keys(passengerProblems({ name: "Kojo", phone: "0241234568" }, rules, false)).sort()).toEqual(["idNumber", "nextOfKinPhone"]);
+    });
+});
 
 describe("roles", () => {
     it("joins the main role and the extra roles, without repeats", () => {

@@ -5,9 +5,9 @@
 import { useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { useToast } from "../../components/ui/toast";
-import { Btn, Card, Check, ErrorNote, Field, Input, Loading, money, useLoad, useSubmit } from "../Fleet/fleetUi";
+import { Btn, Card, Check, ErrorNote, Field, Input, Loading, Select, money, useLoad, useSubmit } from "../Fleet/fleetUi";
 import { ticketingService } from "../../services/ticketingService";
-import { policyProblems, refundFor, type PlatformFees, type TicketingPolicy } from "../../utils/ticketingRules";
+import { FIELD_RULE_WORD, policyProblems, refundFor, type FieldRule, type PlatformFees, type TicketingPolicy } from "../../utils/ticketingRules";
 
 export const TicketingPolicies = () => {
     const { data, error, loading, reload } = useLoad(ticketingService.getPolicy, []);
@@ -78,6 +78,19 @@ export const TicketingPolicies = () => {
                 <div className="grid gap-3 p-4 sm:grid-cols-2">
                     <Field label="Free luggage per passenger (kg)" error={errors.freeKg}><Input type="number" min={0} value={p.luggage.freeKg} onChange={(e) => setP({ ...p, luggage: { ...p.luggage, freeKg: num(e.target.value) } })} /></Field>
                     <Field label="Charge per extra kg (GHS)" error={errors.chargePerKg}><Input type="number" min={0} step="0.5" value={p.luggage.chargePerKg} onChange={(e) => setP({ ...p, luggage: { ...p.luggage, chargePerKg: num(e.target.value) } })} /></Field>
+                </div>
+            </Card>
+
+            <Card title="Passenger details">
+                <div className="grid gap-3 p-4 sm:grid-cols-3">
+                    <p className="text-sm text-[#4b5563] sm:col-span-3">What the counter and the booking site ask each passenger for the manifest. Name and phone are always needed; email is asked once per booking.</p>
+                    {([["nextOfKinPhone", "Next of kin phone"], ["idNumber", "ID number"], ["email", "Email"]] as [keyof TicketingPolicy["passengerFields"], string][]).map(([k, l]) => (
+                        <Field key={k} label={l}>
+                            <Select value={p.passengerFields[k]} onChange={(e) => setP({ ...p, passengerFields: { ...p.passengerFields, [k]: e.target.value as FieldRule } })}>
+                                {(Object.keys(FIELD_RULE_WORD) as FieldRule[]).map((r) => <option key={r} value={r}>{FIELD_RULE_WORD[r]}</option>)}
+                            </Select>
+                        </Field>
+                    ))}
                 </div>
             </Card>
 

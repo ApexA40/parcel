@@ -15,8 +15,9 @@ const pickBus = async (page: Page) => {
     await page.getByLabel("Date").fill(tomorrow());
     await page.getByLabel("Passengers").fill("2");
     await page.getByRole("button", { name: "Find buses" }).click();
-    const bus = page.getByRole("article").first();
-    await expect(bus).toContainText("Sample Express");
+    // Two companies run this route, so the passenger can compare them (passenger US-02).
+    await expect(page.getByRole("article", { name: /^Coastal Line/ }).first()).toBeVisible();
+    const bus = page.getByRole("article", { name: /^Sample Express/ }).first();
     await expect(bus).toContainText("booking fee");
     await bus.getByRole("button", { name: "Choose" }).click();
 };
@@ -82,9 +83,17 @@ test("the platform administrator adds a bus company and changes the booking fee"
     await dialog.getByLabel("Short code").fill("NS");
     await dialog.getByRole("button", { name: "Save" }).click();
     await expect(page.getByRole("row", { name: /Northern Star/ })).toBeVisible();
-    await page.getByLabel(/Online booking fee per seat/).fill("3");
-    await page.getByRole("button", { name: "Save fees" }).click();
+    // Each company has its own figures and its own M&M fees (platform US-02, US-03).
+    const coastal = page.getByRole("row", { name: /Coastal Line/ });
+    await expect(coastal).toContainText("2.5% counter");
+    await coastal.getByRole("button", { name: "Fees" }).click();
+    await page.getByRole("dialog").getByLabel(/Online booking fee per seat/).fill("3");
+    await page.getByRole("dialog").getByRole("button", { name: "Save fees" }).click();
     await expect(page.getByText(/Fees saved/).first()).toBeVisible();
+    await expect(coastal).toContainText("GHS 3.00 a seat online");
+    await expect(page.getByRole("row", { name: /Sample Express/ })).toContainText("GHS 2.00 a seat online");
+    await page.getByRole("row", { name: /Sample Express/ }).getByRole("button", { name: "Activity" }).click();
+    await expect(page.getByRole("dialog")).toContainText(/Activity at Sample Express/);
 });
 
 test("an operator administrator can't open platform administration", async ({ page }) => {

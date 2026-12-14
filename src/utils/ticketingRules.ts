@@ -342,6 +342,9 @@ export const scheduleProblems = (s: Partial<Schedule>): Record<string, string> =
 };
 
 // Policies
+/** Whether a passenger detail is asked for: not at all, optionally, or always. */
+export type FieldRule = "OFF" | "OPTIONAL" | "REQUIRED";
+export const FIELD_RULE_WORD: Record<FieldRule, string> = { OFF: "Don't ask", OPTIONAL: "Ask, optional", REQUIRED: "Required" };
 /** Refund when cancelling at least `minHoursBefore` hours before departure. */
 export interface RefundTier { minHoursBefore: number; refundPercent: number }
 export interface TicketingPolicy {
@@ -360,6 +363,11 @@ export interface TicketingPolicy {
     };
     luggage: { freeKg: number; chargePerKg: number };
     /**
+     * Which passenger details the company asks for on the manifest (ticketing officer US-02). Name and phone are
+     * always needed. Email is asked once per booking, of the first passenger.
+     */
+    passengerFields: { nextOfKinPhone: FieldRule; idNumber: FieldRule; email: FieldRule };
+    /**
      * The company's own agreements, used to work out settlements (finance US-03). Set by the operator admin.
      * M&M's commission and booking fee are not here: the platform administrator sets those (PlatformFees).
      */
@@ -377,6 +385,7 @@ export const DEFAULT_POLICY: TicketingPolicy = {
     rescheduleFee: 10,
     onlineBooking: { enabled: true, holdMinutes: DEFAULT_HOLD_MINUTES, maxSeatsPerBooking: 6, defaultOnlineSharePercent: 40, allowFillAndGo: false },
     luggage: { freeKg: 20, chargePerKg: 2 },
+    passengerFields: { nextOfKinPhone: "OPTIONAL", idNumber: "OFF", email: "OPTIONAL" },
     shares: { unionLevyPerTicket: 1, ownerSharePct: 70 },
 };
 
@@ -632,11 +641,23 @@ export const journeyOn = (r: Pick<Route, "stops">, fromName: string, toName: str
     return i >= 0 && j > i ? { from: r.stops[i], to: r.stops[j] } : null;
 };
 
-export const passengerProblems = (p: Partial<Passenger>): Record<string, string> => {
+/**
+ * Checks one passenger's details against the company's rules (ticketing officer US-02). `first` is the first
+ * passenger of the booking, the only one asked for an email.
+ */
+export const passengerProblems = (
+    p: Partial<Passenger>,
+    rules: TicketingPolicy["passengerFields"] = DEFAULT_POLICY.passengerFields,
+    first = true,
+): Record<string, string> => {
     const e: Record<string, string> = {};
     if (!req(p.name) || (p.name ?? "").trim().length < 2) e.name = "Enter the passenger's name.";
     if (!normGhPhone(p.phone ?? "")) e.phone = "Enter a 10-digit phone number for the ticket SMS.";
-    if (p.nextOfKinPhone && !normGhPhone(p.nextOfKinPhone)) e.nextOfKinPhone = "Enter a 10-digit phone number, or leave it empty.";
+    if (rules.nextOfKinPhone === "REQUIRED" && !req(p.nextOfKinPhone)) e.nextOfKinPhone = "Enter a next of kin phone number.";
+    else if (p.nextOfKinPhone && !normGhPhone(p.nextOfKinPhone)) e.nextOfKinPhone = "Enter a 10-digit phone number, or leave it empty.";
+    if (rules.idNumber === "REQUIRED" && (p.idNumber ?? "").trim().length < 5) e.idNumber = "Enter the passenger's ID number, such as their Ghana Card number.";
+    if (first && rules.email === "REQUIRED" && !req(p.email)) e.email = "Enter an email address.";
+    else if (first && p.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(p.email)) e.email = "Enter a valid email address, or leave it empty.";
     return e;
 };
 

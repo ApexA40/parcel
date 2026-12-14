@@ -244,6 +244,8 @@ const TripDetail = ({ id }: { id: string }) => {
                 </Card>
             </div>
 
+            <CargoManifest trip={trip} route={route} capacityKg={vehicle?.cargoCapacityKg ?? null} />
+
             <Card title="History">
                 <ol className="divide-y divide-[#eef0f2] text-sm">
                     {[...trip.history].reverse().map((h, i) => (
@@ -298,6 +300,34 @@ const Manifest = ({ bookings, route }: { bookings: Booking[]; route: Route }) =>
                 </tr>
             ))}
         </Table>
+    );
+};
+
+/**
+ * Parcels the Parcel Hub has loaded on this bus (station master US-05). Read-only here: parcel staff add, remove
+ * and hand over parcels on their Bus Cargo page.
+ */
+const CargoManifest = ({ trip, route, capacityKg }: { trip: TripView["trip"]; route: Route; capacityKg: number | null }) => {
+    const cargo = trip.cargo ?? [];
+    const kg = cargo.reduce((n, c) => n + c.weightKg, 0);
+    const stop = (id: string) => route.stops.find((x) => x.id === id)?.name ?? id;
+    return (
+        <Card title="Cargo manifest" actions={<span className="text-xs text-[#6b7280]">{kg} kg{capacityKg != null ? ` of ${capacityKg} kg` : ""}</span>}>
+            {cargo.length === 0 ? <Empty>No parcels on this bus.</Empty> : (
+                <Table head={["Parcel", "What", "Weight", "Drop at", "Loaded by", "Handed over"]}>
+                    {cargo.map((c) => (
+                        <tr key={c.ref}>
+                            <td className="px-3 py-2 font-mono text-xs">{c.ref}</td>
+                            <td className="px-3 py-2">{c.description}</td>
+                            <td className="px-3 py-2">{c.weightKg} kg</td>
+                            <td className="px-3 py-2">{stop(c.toStopId)}</td>
+                            <td className="px-3 py-2">{c.addedBy}</td>
+                            <td className="px-3 py-2">{c.handedOverAt ? `${dayTime(c.handedOverAt)} to ${c.receivedBy ?? "—"}` : "Not yet"}</td>
+                        </tr>
+                    ))}
+                </Table>
+            )}
+        </Card>
     );
 };
 

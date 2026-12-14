@@ -212,7 +212,10 @@ const DetailsStep = ({ offer, hold, people, setPeople, onBack, onPaying }: {
                         <legend className="px-1 text-sm font-semibold">{hold.seats[i] && hold.numbering === "NUMBERED" ? `Seat ${hold.seats[i]}` : `Passenger ${i + 1}`}</legend>
                         <FieldBox label="Full name" error={errors[`${i}.name`]}><input className={inputCls} autoComplete="name" value={people[i]?.name ?? ""} onChange={(e) => set(i, "name", e.target.value)} /></FieldBox>
                         <FieldBox label="Phone number" hint="Your ticket comes by SMS" error={errors[`${i}.phone`]}><input className={inputCls} inputMode="tel" autoComplete="tel" value={people[i]?.phone ?? ""} onChange={(e) => set(i, "phone", e.target.value)} /></FieldBox>
-                        {i === 0 && <FieldBox label="Email (optional)"><input className={inputCls} type="email" autoComplete="email" value={people[i]?.email ?? ""} onChange={(e) => set(i, "email", e.target.value)} /></FieldBox>}
+                        {/* The other details are the ones the bus company asks for. */}
+                        {hold.passengerFields.nextOfKinPhone !== "OFF" && <FieldBox label={`Next of kin phone${hold.passengerFields.nextOfKinPhone === "OPTIONAL" ? " (optional)" : ""}`} error={errors[`${i}.nextOfKinPhone`]}><input className={inputCls} inputMode="tel" value={people[i]?.nextOfKinPhone ?? ""} onChange={(e) => set(i, "nextOfKinPhone", e.target.value)} /></FieldBox>}
+                        {hold.passengerFields.idNumber !== "OFF" && <FieldBox label={`ID number${hold.passengerFields.idNumber === "OPTIONAL" ? " (optional)" : ""}`} hint="Ghana Card or passport" error={errors[`${i}.idNumber`]}><input className={inputCls} value={people[i]?.idNumber ?? ""} onChange={(e) => set(i, "idNumber", e.target.value)} /></FieldBox>}
+                        {i === 0 && hold.passengerFields.email !== "OFF" && <FieldBox label={`Email${hold.passengerFields.email === "OPTIONAL" ? " (optional)" : ""}`} error={errors[`${i}.email`]}><input className={inputCls} type="email" autoComplete="email" value={people[i]?.email ?? ""} onChange={(e) => set(i, "email", e.target.value)} /></FieldBox>}
                     </fieldset>
                 ))}
 

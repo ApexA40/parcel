@@ -1,6 +1,4 @@
 import { lazy } from "react";
-import { BusCargo } from "./screens/BusCargo/BusCargo";
-import { PublicBooking } from "./screens/Book/PublicBooking";
 import { RouteSuspense } from "./components/RouteSuspense";
 import { HrLayout } from "./layouts/HrLayout";
 import { CcLayout } from "./layouts/CcLayout";
@@ -34,6 +32,8 @@ import { Landing } from "./screens/Landing/Landing";
 import { API_V2 } from "./config/api";
 
 // Every screen except the landing and login pages loads on demand, so the first download stays small.
+const PublicBooking = lazy(() => import("./screens/Book/PublicBooking").then((m) => ({ default: m.PublicBooking })));
+const BusCargo = lazy(() => import("./screens/BusCargo/BusCargo").then((m) => ({ default: m.BusCargo })));
 const TicketingHub = lazy(() => import("./screens/Ticketing/TicketingHub").then((m) => ({ default: m.TicketingHub })));
 const CcHub = lazy(() => import("./screens/Contact/CcHub").then((m) => ({ default: m.CcHub })));
 const PeopleHub = lazy(() => import("./screens/People/PeopleHub").then((m) => ({ default: m.PeopleHub })));

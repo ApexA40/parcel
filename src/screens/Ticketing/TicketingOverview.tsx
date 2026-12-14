@@ -4,6 +4,7 @@
  */
 import { Card, ErrorNote, Loading, Pill, Stat, Table, label, money, statusTone, useLoad } from "../Fleet/fleetUi";
 import { SeatPlan } from "./ticketingUi";
+import { PeriodPicker, usePeriod } from "./TicketingFinance";
 import { ticketingService, type Result, type TicketingMe, type TicketingSummary } from "../../services/ticketingService";
 import {
     TICKETING_ROLE_LABEL, fareFor, minutesLabel, routeEnds,
@@ -70,6 +71,8 @@ export const TicketingOverview = () => {
                 <Stat label="Drivers" value={summary.drivers} />
             </div>
 
+            {me.roles.some((r) => r === "ADMIN" || r === "SUPER_ADMIN") && <Performance />}
+
             <Card title="Routes">
                 <Table head={["Code", "Route", "Stops", "Journey", "Report before", "Sales close", "Full fare"]}>
                     {routes.map((r) => <RouteRow key={r.id} route={r} fares={fares} />)}
@@ -126,5 +129,50 @@ const RouteRow = ({ route, fares }: { route: Route; fares: Fare[] }) => {
             <td className="px-3 py-2">{minutesLabel(route.bookingCutoffMinutes)} before</td>
             <td className="px-3 py-2">{money(fareFor(fares, route.id, from.id, to.id))}</td>
         </tr>
+    );
+};
+
+/**
+ * Sales, occupancy, departures and revenue at each terminal (operator admin US-06). Occupancy is seats sold
+ * against the seats on the buses that run (cancelled trips don't count).
+ */
+const Performance = () => {
+    const [p, setP] = usePeriod();
+    const perf = useLoad(() => ticketingService.performance(p), [p.from, p.to]);
+    const rows = perf.data?.rows ?? [];
+    const t = rows.reduce((a, r) => ({ trips: a.trips + r.trips, departed: a.departed + r.departed, delayed: a.delayed + r.delayed, cancelled: a.cancelled + r.cancelled, sold: a.sold + r.seatsSold, offered: a.offered + r.seatsOffered, sales: a.sales + r.sales, refunds: a.refunds + r.refunds, net: a.net + r.net, online: a.online + r.online }),
+        { trips: 0, departed: 0, delayed: 0, cancelled: 0, sold: 0, offered: 0, sales: 0, refunds: 0, net: 0, online: 0 });
+    const pct = (sold: number, offered: number) => (offered ? `${Math.round((sold / offered) * 100)}%` : "—");
+    return (
+        <Card title="How each terminal is doing">
+            <PeriodPicker value={p} onChange={setP} />
+            {perf.loading && !perf.data ? <Loading /> : perf.error ? <ErrorNote message={perf.error} onRetry={perf.reload} /> : (
+                <>
+                    <div className="grid grid-cols-2 gap-3 px-4 sm:grid-cols-4">
+                        <Stat label="Ticket sales" value={money(t.sales)} />
+                        <Stat label="Net after refunds" value={money(t.net)} />
+                        <Stat label="Seats sold" value={`${t.sold} (${pct(t.sold, t.offered)})`} />
+                        <Stat label="Trips departed" value={`${t.departed} of ${t.trips}`} />
+                    </div>
+                    <Table head={["Terminal", "Trips", "Departed", "Delayed", "Cancelled", "Seats sold", "Occupancy", "Sales", "Online", "Refunds", "Net"]}>
+                        {rows.map((r) => (
+                            <tr key={r.terminal.id}>
+                                <td className="px-3 py-2">{r.terminal.name}</td>
+                                <td className="px-3 py-2">{r.trips}</td>
+                                <td className="px-3 py-2">{r.departed}</td>
+                                <td className="px-3 py-2">{r.delayed}</td>
+                                <td className="px-3 py-2">{r.cancelled}</td>
+                                <td className="px-3 py-2">{r.seatsSold} of {r.seatsOffered}</td>
+                                <td className="px-3 py-2">{r.occupancyPct == null ? "—" : `${r.occupancyPct}%`}</td>
+                                <td className="px-3 py-2">{money(r.sales)}</td>
+                                <td className="px-3 py-2">{money(r.online)}</td>
+                                <td className="px-3 py-2">{money(r.refunds)}</td>
+                                <td className="px-3 py-2">{money(r.net)}</td>
+                            </tr>
+                        ))}
+                    </Table>
+                </>
+            )}
+        </Card>
     );
 };

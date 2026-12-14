@@ -96,6 +96,7 @@ test("the company admin sets the union levy and bus owners' share", async ({ pag
     await page.getByLabel("Bus owner's share (%)").fill("150");
     await page.getByRole("button", { name: "Save policies" }).click();
     await expect(page.getByText("The owner's share must be from 0 to 100%.")).toBeVisible();
+    await page.getByLabel("ID number").selectOption("REQUIRED");
     await page.getByLabel("Union levy per ticket (GHS)").fill("1.5");
     await page.getByLabel("Bus owner's share (%)").fill("65");
     await page.getByRole("button", { name: "Save policies" }).click();

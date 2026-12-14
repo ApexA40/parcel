@@ -90,6 +90,7 @@ test("finds the ticket again, adds luggage and cancels it with a refund request"
     await expect(bag.getByText("Charge: GHS 10.00")).toBeVisible();
     await bag.getByRole("button", { name: "Add and print tag" }).click();
     await expect(page.getByText(/Blue suitcase · 25 kg · GHS 10.00/)).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Print tag / })).toBeVisible();
 
     await page.getByRole("button", { name: "Cancel ticket" }).click();
     const dialog = page.getByRole("dialog");

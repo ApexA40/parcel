@@ -38,6 +38,9 @@ test("an admin switches between the admin dashboard and the Ticketing Hub", asyn
     await page.getByRole("button", { name: "Switch to Ticketing Hub" }).click();
     await expect(page).toHaveURL(/\/ticketing\/overview$/);
     await expect(page.getByText(/Your roles: Operator administrator/)).toBeVisible();
+    // Sales, occupancy and departures by terminal (operator admin US-06).
+    await expect(page.getByRole("row", { name: /Accra \(Kaneshie\)/ }).first()).toBeVisible();
+    await expect(page.getByText("How each terminal is doing")).toBeVisible();
     await openAccountMenu(page);
     await page.getByRole("button", { name: "Switch to Admin dashboard" }).click();
     await expect(page).toHaveURL(/\/admin\/dashboard/);

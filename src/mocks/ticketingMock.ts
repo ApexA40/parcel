@@ -9,7 +9,7 @@ import { DEMO_ACCOUNTS } from "./mockData";
 import {
     DEFAULT_POLICY, TERMINAL_ROLES, cashChange, changeAllowed, expectedCash, journeyOn, luggageCharge, passengerProblems, refundFor, salesClosedReason, shiftDifference, stopTime, TICKETING_HUB_ROLES, atTime, buildLayout, departureBlockers, holdExpired, licenceState, makeTicketRef, moveSeats, seatsFor, startOfDay, driverProblems, fareProblems, layoutProblems, normGhPhone, normRegNumber, ownerProblems,
     policyProblems, boardingRefusal, BOARDING_REFUSAL_TEXT, expectedDeparture, parseTicketCode, type BoardingRefusal, rolesOf, routeProblems, scheduleProblems, staffProblems, terminalProblems, travelPairs, vehicleProblems,
-    type Fare, type Operator, type Route, type RouteStop, type Schedule, type SeatLayout, type StaffMember, type Terminal, type TicketingPolicy,
+    type FieldRule, type Fare, type Operator, type Route, type RouteStop, type Schedule, type SeatLayout, type StaffMember, type Terminal, type TicketingPolicy,
     DEFAULT_FEES, cargoSpaceLeft, type CargoItem, feeProblems, operatorProblems, policySummary, type PlatformFees, reconcile, settlementLines, settlementTerms, type AuditEntry, type ProviderSettlement, type SettlementLine, type SettlementTerms,
     type TransportDriver, type Vehicle, type VehicleOwner, type Booking, type Trip, type Payment, type Transaction, type RefundRequest, type Luggage, type Shift, type TripOffer, type Passenger,
 } from "../utils/ticketingRules";
@@ -107,24 +107,70 @@ const staff: StaffMember[] = [
     { id: "staff-22", operatorId: OP, name: "Mercy Otoo", phone: "0244000033", email: null, roles: ["BOARDING_OFFICER"], terminalId: "term-tdi", active: false },
 ];
 
-/** Exposed so tests can look inside. */
-export const ticketingState = {
-    operator, terminals, routes, fares, layouts, owners, vehicles, drivers, schedules, staff, policy: structuredClone(DEFAULT_POLICY) as TicketingPolicy,
+/** Every bus company's records, kept apart the way the real server must keep tenants apart (platform US-04). */
+const makeState = (op: Operator, d: { terminals: Terminal[]; routes: Route[]; fares: Fare[]; layouts: SeatLayout[]; owners: VehicleOwner[]; vehicles: Vehicle[]; drivers: TransportDriver[]; schedules: Schedule[]; staff: StaffMember[] }) => ({
+    operator: op, ...d, policy: structuredClone(DEFAULT_POLICY) as TicketingPolicy,
     trips: [] as Trip[], bookings: [] as Booking[],
     payments: [] as Payment[], transactions: [] as Transaction[], refunds: [] as RefundRequest[], luggage: [] as Luggage[], shifts: [] as Shift[],
-    /** SMS the sample backend "sent", newest last. */
-    sms: [] as { to: string; text: string; at: number }[],
     // Finance and audit (phase 7)
     feed: [] as ProviderSettlement[],
-    /** M&M's commission and booking fee, set by the M&M platform administrator (phase 8). The levy and owner share are in the policy. */
+    /** M&M's commission and booking fee for this company, set by the M&M platform administrator. The levy and owner share are in the policy. */
     fees: structuredClone(DEFAULT_FEES) as PlatformFees,
-    operators: [operator, coastal] as Operator[],
     audit: [] as AuditEntry[],
     /** How finance dealt with each reconciliation exception, by the exception's id. */
     resolved: {} as Record<string, { by: string; at: number; note: string; refundId?: string | null }>,
     statements: [] as SettlementStatement[],
+});
+type TenantState = ReturnType<typeof makeState>;
+const EMPTY = () => ({ terminals: [], routes: [], fares: [], layouts: [], owners: [], vehicles: [], drivers: [], schedules: [], staff: [] });
+
+/**
+ * A second bus company, Coastal Line, with one route that shares its stop names with Sample Express, so a
+ * passenger searching Accra to Kumasi can compare two companies (passenger US-02). Nobody on the sample logins
+ * works for it, so staff screens never show its records.
+ */
+const CLN = coastal.id;
+const coastalCoach = buildLayout({ rows: 9, left: 2, right: 2, backRow: 5 });
+const coastalData = {
+    terminals: [
+        { id: "cln-term-kan", operatorId: CLN, name: "Coastal Line, Kaneshie", code: "KAN", town: "Accra", region: "Greater Accra", phone: "0312000099", active: true },
+        { id: "cln-term-kej", operatorId: CLN, name: "Coastal Line, Kejetia", code: "KEJ", town: "Kumasi", region: "Ashanti", phone: "0312000098", active: true },
+    ] as Terminal[],
+    routes: [{
+        id: "cln-route-acc-ksi", operatorId: CLN, code: "KAN-KEJ", name: "Accra to Kumasi", distanceKm: 250, reportingMinutes: 45, bookingCutoffMinutes: 20, active: true,
+        stops: [s("acc", "Accra (Kaneshie)", 0, "BOARDING", "cln-term-kan"), s("ksi", "Kumasi (Asafo)", 285, "DROPPING", "cln-term-kej")],
+    }] as Route[],
+    fares: [{ routeId: "cln-route-acc-ksi", fromStopId: "acc", toStopId: "ksi", amount: 135 }] as Fare[],
+    layouts: [{ id: "cln-layout-41", operatorId: CLN, name: "Coach 2+2 (41)", numbering: "NUMBERED", ...coastalCoach }] as SeatLayout[],
+    owners: [{ id: "cln-owner-1", operatorId: CLN, name: "Coastal Line (company-owned)", phone: "0312000099" }] as VehicleOwner[],
+    vehicles: [{ id: "cln-bus-1", operatorId: CLN, regNumber: "CR 4410-24", make: "Higer", model: "KLQ6129", layoutId: "cln-layout-41", ownerId: "cln-owner-1", cargoCapacityKg: 600, status: "ACTIVE" }] as Vehicle[],
+    drivers: [{ id: "cln-driver-1", operatorId: CLN, name: "Ebo Quansah", phone: "0244000071", licenceNo: "DL-F-5510", licenceExpiry: Date.now() + 300 * DAY }] as TransportDriver[],
+    schedules: [
+        { id: "cln-sch-1", operatorId: CLN, routeId: "cln-route-acc-ksi", kind: "SCHEDULED", departureTime: "07:00", days: [0, 1, 2, 3, 4, 5, 6], defaultVehicleId: "cln-bus-1", active: true },
+        { id: "cln-sch-2", operatorId: CLN, routeId: "cln-route-acc-ksi", kind: "SCHEDULED", departureTime: "16:00", days: [0, 1, 2, 3, 4, 5, 6], defaultVehicleId: "cln-bus-1", active: true },
+    ] as Schedule[],
+    staff: [] as StaffMember[],
 };
-// One object, two names: the sample operator is both "the" operator and the first in the platform's list.
+
+const tenants: Record<string, TenantState> = {
+    [OP]: makeState(operator, { terminals, routes, fares, layouts, owners, vehicles, drivers, schedules, staff }),
+    [CLN]: makeState(coastal, coastalData),
+};
+tenants[CLN].fees = { mmCommissionPct: { COUNTER: 2.5, ONLINE: 4 }, onlineFeePerSeat: 2.5 };
+tenants[CLN].policy.refundTiers = [{ minHoursBefore: 12, refundPercent: 80 }];
+/** Shared by every tenant: the platform's list of companies, and the SMS the sample backend "sent". */
+const shared = { operators: [operator, coastal] as Operator[], sms: [] as { to: string; text: string; at: number }[] };
+type State = TenantState & typeof shared;
+/** Whose records `S` reads and writes: the caller's company. Every request starts with Sample Express's, because every sample login works there. */
+let current = OP;
+const useTenant = (id: string) => { current = tenants[id] ? id : OP; };
+const addTenant = (op: Operator) => { tenants[op.id] = makeState(op, EMPTY()); };
+
+/** Exposed so tests can look inside: the current company's records, plus the shared ones. */
+export const ticketingState = new Proxy({} as State, {
+    get: (_, k: string) => (k in shared ? (shared as any)[k] : (tenants[current] as any)[k]),
+    set: (_, k: string, v) => { if (k in shared) (shared as any)[k] = v; else (tenants[current] as any)[k] = v; return true; },
+});
 
 /** A saved settlement statement. Never changed once saved; a correction is a new statement. */
 export interface SettlementStatement { id: string; number: string; from: number; to: number; createdAt: number; createdBy: string; gross: number; lines: SettlementLine[]; terms: SettlementTerms }
@@ -143,7 +189,9 @@ export const signQr = (b: Pick<Booking, "ref" | "tripId">) => {
     return `${body}.${h.toString(36)}`;
 };
 
-export const registerTicketing = (on: On) => {
+export const registerTicketing = (rawOn: On) => {
+    // Each request starts in Sample Express's records; the public site switches to the company it's about.
+    const on: On = (method, pattern, handler) => rawOn(method, pattern, (ctx) => { current = OP; return handler(ctx); });
     const BASE = "^/api-ticketing";
     const S = ticketingState;
 
@@ -214,7 +262,7 @@ export const registerTicketing = (on: On) => {
         const t = clean({ name: body?.name, code: String(body?.code ?? "").toUpperCase(), town: body?.town, region: body?.region, phone: body?.phone || null, active: body?.active ?? true });
         fields(terminalProblems(t));
         if (S.terminals.some((x) => x.code === t.code && x.id !== id)) fields({ code: "Another terminal already uses this code." });
-        return save(S.terminals, id, "term", { ...t, operatorId: OP, phone: t.phone ? normGhPhone(t.phone) : null });
+        return save(S.terminals, id, "term", { ...t, operatorId: S.operator.id, phone: t.phone ? normGhPhone(t.phone) : null });
     };
     on("post", new RegExp(`${BASE}/terminals$`), ({ body, config }) => saveTerminal(null, body, config));
     on("put", new RegExp(`${BASE}/terminals/([^/]+)$`), ({ match, body, config }) => saveTerminal(match[1], body, config));
@@ -223,7 +271,7 @@ export const registerTicketing = (on: On) => {
         adminFrom(config);
         const o = clean({ name: body?.name, phone: body?.phone });
         fields(ownerProblems(o));
-        return save(S.owners, id, "owner", { ...o, phone: normGhPhone(o.phone)!, operatorId: OP });
+        return save(S.owners, id, "owner", { ...o, phone: normGhPhone(o.phone)!, operatorId: S.operator.id });
     };
     on("post", new RegExp(`${BASE}/vehicle-owners$`), ({ body, config }) => saveOwner(null, body, config));
     on("put", new RegExp(`${BASE}/vehicle-owners/([^/]+)$`), ({ match, body, config }) => saveOwner(match[1], body, config));
@@ -236,7 +284,7 @@ export const registerTicketing = (on: On) => {
         if (S.vehicles.some((x) => x.regNumber === reg && x.id !== id)) fields({ regNumber: "Another bus already has this number plate." });
         if (!S.layouts.some((l) => l.id === v.layoutId)) fields({ layoutId: "That seat plan doesn't exist." });
         if (v.ownerId && !S.owners.some((o) => o.id === v.ownerId)) fields({ ownerId: "That owner doesn't exist." });
-        return save(S.vehicles, id, "bus", { ...v, regNumber: reg, operatorId: OP });
+        return save(S.vehicles, id, "bus", { ...v, regNumber: reg, operatorId: S.operator.id });
     };
     on("post", new RegExp(`${BASE}/vehicles$`), ({ body, config }) => saveVehicle(null, body, config));
     on("put", new RegExp(`${BASE}/vehicles/([^/]+)$`), ({ match, body, config }) => saveVehicle(match[1], body, config));
@@ -247,7 +295,7 @@ export const registerTicketing = (on: On) => {
         fields(driverProblems(d));
         const phone = normGhPhone(d.phone)!;
         if (S.drivers.some((x) => x.phone === phone && x.id !== id)) fields({ phone: "Another driver already has this phone number." });
-        return save(S.drivers, id, "driver", { ...d, phone, operatorId: OP });
+        return save(S.drivers, id, "driver", { ...d, phone, operatorId: S.operator.id });
     };
     on("post", new RegExp(`${BASE}/drivers$`), ({ body, config }) => saveDriver(null, body, config));
     on("put", new RegExp(`${BASE}/drivers/([^/]+)$`), ({ match, body, config }) => saveDriver(match[1], body, config));
@@ -263,7 +311,7 @@ export const registerTicketing = (on: On) => {
         fields(routeProblems(r));
         if (S.routes.some((x) => x.code === r.code && x.id !== id)) fields({ code: "Another route already uses this code." });
         if (stops.some((st) => st.terminalId && !S.terminals.some((t) => t.id === st.terminalId))) fields({ stops: "A stop points at a terminal that doesn't exist." });
-        const saved = save(S.routes, id, "route", { ...r, operatorId: OP });
+        const saved = save(S.routes, id, "route", { ...r, operatorId: S.operator.id });
         // Fares for stops that are gone, or pairs no longer travelled, are dropped.
         const pairs = new Set(travelPairs(saved).map((p) => `${p.from.id}>${p.to.id}`));
         for (let i = S.fares.length - 1; i >= 0; i--) if (S.fares[i].routeId === saved.id && !pairs.has(`${S.fares[i].fromStopId}>${S.fares[i].toStopId}`)) S.fares.splice(i, 1);
@@ -292,7 +340,7 @@ export const registerTicketing = (on: On) => {
         fields(scheduleProblems(sc));
         if (!S.routes.some((r) => r.id === sc.routeId)) fields({ routeId: "That route doesn't exist." });
         if (sc.defaultVehicleId && !S.vehicles.some((v) => v.id === sc.defaultVehicleId)) fields({ defaultVehicleId: "That bus doesn't exist." });
-        return save(S.schedules, id, "sch", { ...sc, operatorId: OP });
+        return save(S.schedules, id, "sch", { ...sc, operatorId: S.operator.id });
     };
     on("post", new RegExp(`${BASE}/schedules$`), ({ body, config }) => saveSchedule(null, body, config));
     on("put", new RegExp(`${BASE}/schedules/([^/]+)$`), ({ match, body, config }) => saveSchedule(match[1], body, config));
@@ -310,7 +358,7 @@ export const registerTicketing = (on: On) => {
             if (used) fail(409, `${used === 1 ? "A bus uses" : `${used} buses use`} this seat plan, so it can't be changed. Save it as a new plan instead.`);
         }
         const capacity = rows.flat().filter((c: any) => c.kind === "SEAT").length;
-        return save(S.layouts, id, "layout", { ...l, capacity, operatorId: OP });
+        return save(S.layouts, id, "layout", { ...l, capacity, operatorId: S.operator.id });
     };
     on("post", new RegExp(`${BASE}/seat-layouts$`), ({ body, config }) => saveLayout(null, body, config));
     on("put", new RegExp(`${BASE}/seat-layouts/([^/]+)$`), ({ match, body, config }) => saveLayout(match[1], body, config));
@@ -319,7 +367,8 @@ export const registerTicketing = (on: On) => {
     on("put", new RegExp(`${BASE}/policy$`), ({ body, config }) => {
         adminFrom(config);
         const p = body as TicketingPolicy;
-        if (!p?.refundTiers || !p?.onlineBooking || !p?.luggage || !p?.shares) fail(400, "Send the whole policy.");
+        if (!p?.refundTiers || !p?.onlineBooking || !p?.luggage || !p?.shares || !p?.passengerFields) fail(400, "Send the whole policy.");
+        const rule = (v: unknown): FieldRule => (v === "REQUIRED" || v === "OPTIONAL" ? v : "OFF");
         const next: TicketingPolicy = {
             refundTiers: p.refundTiers.map((t) => ({ minHoursBefore: Number(t.minHoursBefore), refundPercent: Number(t.refundPercent) })),
             rescheduleUntilHours: Number(p.rescheduleUntilHours), rescheduleFee: Number(p.rescheduleFee),
@@ -327,6 +376,7 @@ export const registerTicketing = (on: On) => {
                 defaultOnlineSharePercent: Number(p.onlineBooking.defaultOnlineSharePercent), allowFillAndGo: !!p.onlineBooking.allowFillAndGo },
             luggage: { freeKg: Number(p.luggage.freeKg), chargePerKg: Number(p.luggage.chargePerKg) },
             shares: { unionLevyPerTicket: Number(p.shares.unionLevyPerTicket), ownerSharePct: Number(p.shares.ownerSharePct) },
+            passengerFields: { nextOfKinPhone: rule(p.passengerFields.nextOfKinPhone), idNumber: rule(p.passengerFields.idNumber), email: rule(p.passengerFields.email) },
         };
         fields(policyProblems(next));
         S.policy = next;
@@ -345,7 +395,7 @@ export const registerTicketing = (on: On) => {
         if (m.terminalId && !S.terminals.some((t) => t.id === m.terminalId)) fields({ terminalId: "That terminal doesn't exist." });
         const terminalId = m.roles.some((r) => TERMINAL_ROLES.includes(r)) ? m.terminalId : null;
         const active = id ? find(S.staff, id, "staff member").active : true;
-        return save(S.staff, id, "staff", { ...m, phone, terminalId, active, operatorId: OP });
+        return save(S.staff, id, "staff", { ...m, phone, terminalId, active, operatorId: S.operator.id });
     };
     on("post", new RegExp(`${BASE}/staff$`), ({ body, config }) => saveStaff(null, body, config));
     on("put", new RegExp(`${BASE}/staff/([^/]+)$`), ({ match, body, config }) => saveStaff(match[1], body, config));
@@ -406,7 +456,7 @@ export const registerTicketing = (on: On) => {
         const layout = layoutOfBus(p.vehicleId);
         const seats = layout ? seatsFor(layout) : [];
         const t: Trip = {
-            id: newId("trip"), operatorId: OP, routeId: p.routeId, scheduleId: p.scheduleId ?? null, kind: p.kind, terminalId: route.stops[0].terminalId ?? "term-acc",
+            id: newId("trip"), operatorId: S.operator.id, routeId: p.routeId, scheduleId: p.scheduleId ?? null, kind: p.kind, terminalId: route.stops[0].terminalId ?? "term-acc",
             departureAt: p.departureAt, delayMinutes: 0, vehicleId: p.vehicleId, driverId: p.driverId ?? null, status: "PLANNED", salesOpen: true,
             onlineSeats: Math.floor(seats.length * S.policy.onlineBooking.defaultOnlineSharePercent / 100), seats, queuePosition: null, history: [],
         };
@@ -423,7 +473,7 @@ export const registerTicketing = (on: On) => {
         t.seats.slice(0, sold + held).forEach((seat, i) => {
             const isHeld = i >= sold;
             const b: Booking = {
-                id: newId("bk"), ref: makeTicketRef(++refSeq), operatorId: OP, tripId: t.id, seatLabel: seat.label, fromStopId: from.id, toStopId: to.id,
+                id: newId("bk"), ref: makeTicketRef(++refSeq), operatorId: S.operator.id, tripId: t.id, seatLabel: seat.label, fromStopId: from.id, toStopId: to.id,
                 passenger: { name: NAMES[i % NAMES.length], phone: `024${String(5000000 + refSeq).slice(-7)}`, nextOfKinPhone: "0244000000" }, fare,
                 status: isHeld ? "HELD" : i < boarded ? "BOARDED" : "CONFIRMED", channel: i % 3 === 0 ? "ONLINE" : "COUNTER",
                 paymentMethod: isHeld ? null : i % 3 === 0 ? (i % 2 ? "MOMO" : "CARD") : i % 2 ? "MOMO" : "CASH", soldBy: i % 3 === 0 ? null : "Yaw Boakye", soldAt: Date.now() - (i + 1) * 600_000, printCount: isHeld ? 0 : 1,
@@ -469,6 +519,8 @@ export const registerTicketing = (on: On) => {
         const t1 = makeTrip({ routeId: "route-acc-ksi", kind: "SCHEDULED", departureAt: soon(40), vehicleId: "bus-1", driverId: "driver-1" }, "Sample data");
         t1.status = "BOARDING";
         seed(t1, 30, 6, 2);
+        // A parcel the Parcel Hub has already loaded, so the cargo manifest has something to show.
+        t1.cargo = [{ ref: "MM-PCL-20417", description: "Carton of phone accessories", weightKg: 14, toStopId: "ksi", addedBy: "Parcel front desk", addedAt: now - 30 * minute }];
         const t3 = makeTrip({ routeId: "route-acc-tdi", kind: "SCHEDULED", departureAt: soon(120), vehicleId: "bus-2", driverId: "driver-2" }, "Sample data");
         seed(t3, 12, 0, 1);
         const t4 = makeTrip({ routeId: "route-acc-tdi", kind: "FILL_AND_GO", departureAt: soon(5), vehicleId: "bus-3", driverId: "driver-4" }, "Sample data");
@@ -476,6 +528,23 @@ export const registerTicketing = (on: On) => {
         t4.onlineSeats = 0;
         seed(t4, 9, 0, 0);
         generate(today + 86_400_000, null, "Sample data");
+    }
+    // Coastal Line's trips, today and tomorrow, so the public site has two companies to compare.
+    {
+        useTenant(CLN);
+        const now = Date.now();
+        const today = startOfDay(now);
+        for (const t of generate(today, null, "Sample data")) {
+            if (t.departureAt > now) { seed(t, 14, 0, 0); continue; }
+            Object.assign(t, { status: "ARRIVED", salesOpen: false, driverId: "cln-driver-1", departedAt: t.departureAt, arrivedAt: t.departureAt + journeyMs(t) });
+        }
+        for (const t of generate(today + 86_400_000, null, "Sample data")) seed(t, 6, 0, 0);
+        // Their ticket money, so the platform page has figures for both companies.
+        for (const b of S.bookings.filter((x) => x.status === "CONFIRMED" && x.soldAt)) {
+            if (b.soldBy) b.soldBy = "Ekow Mensah"; // Coastal Line's own cashier, not Sample Express's
+            S.transactions.push({ id: newId("tx"), operatorId: CLN, kind: "FARE", bookingRef: b.ref, amount: b.fare, method: b.paymentMethod ?? "CASH", at: b.soldAt!, by: b.soldBy ?? "Online", terminalId: "cln-term-kan", shiftId: null, paymentId: null });
+        }
+        useTenant(OP);
     }
 
     const tripView = (t: Trip) => {
@@ -718,7 +787,7 @@ export const registerTicketing = (on: On) => {
     };
     const openShiftOf = (name: string) => S.shifts.find((x) => x.officerName === name && x.status === "OPEN") ?? null;
     const needShift = (name: string) => openShiftOf(name) ?? fail(409, "Open your shift before taking money.");
-    const tx = (t: Omit<Transaction, "id" | "operatorId" | "at">) => { const r = { ...t, id: newId("tx"), operatorId: OP, at: Date.now() }; S.transactions.push(r); return r; };
+    const tx = (t: Omit<Transaction, "id" | "operatorId" | "at">) => { const r = { ...t, id: newId("tx"), operatorId: S.operator.id, at: Date.now() }; S.transactions.push(r); return r; };
     const sms = (to: string, text: string) => S.sms.push({ to, text, at: Date.now() });
     const ticketSms = (b: Booking) => {
         const t = find(S.trips, b.tripId, "trip");
@@ -833,7 +902,7 @@ export const registerTicketing = (on: On) => {
         if (taken.length) fail(409, `Seat ${taken.map((x) => x.label).join(", ")} ${taken.length > 1 ? "were" : "was"} just taken. Pick another seat.`);
         const now = Date.now();
         const bookings = seats.map((seat) => {
-            const b: Booking = { id: newId("bk"), ref: makeTicketRef(++refSeq), operatorId: OP, tripId: t.id, seatLabel: seat.label, fromStopId: from!.id, toStopId: to!.id,
+            const b: Booking = { id: newId("bk"), ref: makeTicketRef(++refSeq), operatorId: S.operator.id, tripId: t.id, seatLabel: seat.label, fromStopId: from!.id, toStopId: to!.id,
                 passenger: { name: "", phone: "" }, fare, status: "HELD", channel, soldBy: by, printCount: 0 };
             S.bookings.push(b);
             Object.assign(seat, { state: "HELD", bookingId: b.id, heldAt: now, channel });
@@ -841,7 +910,7 @@ export const registerTicketing = (on: On) => {
         });
         return { bookings, holdExpiresAt: now + S.policy.onlineBooking.holdMinutes * 60_000, numbering: layout.numbering };
     };
-    on("post", new RegExp(`${BASE}/holds$`), ({ body, config }) => { const who = sellerFrom(config); return hold(body, "COUNTER", who.name); });
+    on("post", new RegExp(`${BASE}/holds$`), ({ body, config }) => { const who = sellerFrom(config); return { ...hold(body, "COUNTER", who.name), passengerFields: S.policy.passengerFields }; });
 
     const release = (ids: string[]) => {
         for (const id of ids) {
@@ -864,7 +933,7 @@ export const registerTicketing = (on: On) => {
         if (bookings.some((b) => b.status !== "HELD")) fail(409, "The hold on these seats has run out. Pick the seats again.");
         const passengers: Passenger[] = body?.passengers ?? [];
         const pe: Record<string, string> = {};
-        bookings.forEach((_, i) => { for (const [k, v] of Object.entries(passengerProblems(passengers[i] ?? {}))) pe[`${i}.${k}`] = v; });
+        bookings.forEach((_, i) => { for (const [k, v] of Object.entries(passengerProblems(passengers[i] ?? {}, S.policy.passengerFields, i === 0))) pe[`${i}.${k}`] = v; });
         fields(pe);
         bookings.forEach((b, i) => { b.passenger = { name: passengers[i].name.trim(), phone: normGhPhone(passengers[i].phone)!, nextOfKinPhone: passengers[i].nextOfKinPhone ? normGhPhone(passengers[i].nextOfKinPhone!) : null, idNumber: passengers[i].idNumber?.trim() || null, email: passengers[i].email?.trim() || null }; });
         // The fare comes from the server's own records; a price sent by the browser is ignored (ticketing officer US-08).
@@ -1087,7 +1156,7 @@ export const registerTicketing = (on: On) => {
         if (openShiftOf(who.name)) fail(409, "Your shift is already open.");
         const float = Number(body?.openingFloat);
         if (!(float >= 0)) fields({ openingFloat: "Enter the cash in the drawer, or 0." });
-        const sh: Shift = { id: newId("shift"), operatorId: OP, officerName: who.name, terminalId: who.terminalId ?? "term-acc", openedAt: Date.now(), openingFloat: float, status: "OPEN" };
+        const sh: Shift = { id: newId("shift"), operatorId: S.operator.id, officerName: who.name, terminalId: who.terminalId ?? "term-acc", openedAt: Date.now(), openingFloat: float, status: "OPEN" };
         S.shifts.push(sh);
         return shiftSummary(sh);
     });
@@ -1381,6 +1450,36 @@ export const registerTicketing = (on: On) => {
         return t;
     });
 
+    /**
+     * How each terminal did in a period (operator admin US-06): trips, departures, delays and cancellations,
+     * seats sold against seats offered, and the ticket money taken there. Admins only.
+     */
+    on("get", new RegExp(`${BASE}/performance$`), ({ params, config }) => {
+        const who = whoFrom(config);
+        if (!who.isAdmin) fail(403, "Only the operator administrator sees performance across terminals.");
+        const p = period(params);
+        const sum = (xs: Transaction[]) => Math.round(xs.reduce((a, x) => a + x.amount, 0) * 100) / 100;
+        const rows = S.terminals.map((term) => {
+            const trips = S.trips.filter((t) => t.terminalId === term.id && inPeriod(t.departureAt, p));
+            const running = trips.filter((t) => t.status !== "CANCELLED");
+            const ids = new Set(running.map((t) => t.id));
+            const sold = S.bookings.filter((b) => ids.has(b.tripId) && ["CONFIRMED", "BOARDED", "NO_SHOW"].includes(b.status)).length;
+            const offered = running.reduce((n, t) => n + t.seats.length, 0);
+            const txs = S.transactions.filter((x) => x.terminalId === term.id && inPeriod(x.at, p));
+            const sales = sum(txs.filter((x) => x.kind === "FARE"));
+            const refunds = sum(txs.filter((x) => x.kind === "REFUND"));
+            return {
+                terminal: { id: term.id, name: term.name, code: term.code },
+                trips: trips.length, departed: trips.filter((t) => t.status === "DEPARTED" || t.status === "ARRIVED").length,
+                delayed: trips.filter((t) => t.delayMinutes > 0).length, cancelled: trips.length - running.length,
+                seatsOffered: offered, seatsSold: sold, occupancyPct: offered ? Math.round((sold / offered) * 100) : null,
+                sales, refunds, net: Math.round((sales + refunds) * 100) / 100,
+                online: sum(txs.filter((x) => x.kind === "FARE" && bookingByRef(x.bookingRef)?.channel === "ONLINE")),
+            };
+        });
+        return { rows, from: p.from, to: p.to };
+    });
+
     // Settlements (finance US-03)
     const statementFor = (p: { from: number; to: number }) => {
         const fares = S.transactions.filter((t) => t.kind === "FARE" && t.method !== "COMPLIMENTARY" && inPeriod(t.at, p));
@@ -1429,10 +1528,27 @@ export const registerTicketing = (on: On) => {
         if (!who.roles.includes("SUPER_ADMIN")) fail(403, "Only the M&M platform administrator can do this.");
         return who;
     };
-    const operatorRow = (o: Operator) => o.id === OP
-        ? { operator: o, terminals: S.terminals.length, buses: S.vehicles.length, staff: S.staff.filter((x) => x.active).length }
-        : { operator: o, terminals: 0, buses: 0, staff: 0 };
-    on("get", new RegExp(`${BASE}/platform/operators$`), ({ config }) => { platformFrom(config); return S.operators.map(operatorRow); });
+    /** One company's line on the platform page (platform US-03): its set-up, and its tickets and M&M's earnings in the period. */
+    const operatorRow = (o: Operator, p = period(new URLSearchParams())) => {
+        if (!tenants[o.id]) addTenant(o);
+        useTenant(o.id);
+        const st = statementFor(p);
+        const mm = st.lines.find((l) => l.kind === "MM");
+        const row = {
+            operator: o, terminals: S.terminals.length, buses: S.vehicles.length, staff: S.staff.filter((x) => x.active).length,
+            tickets: mm?.tickets ?? 0, ticketMoney: st.gross, mmEarnings: mm?.amount ?? 0, fees: S.fees,
+        };
+        useTenant(OP);
+        return row;
+    };
+    on("get", new RegExp(`${BASE}/platform/operators$`), ({ params, config }) => { platformFrom(config); const p = period(params); return S.operators.map((o) => operatorRow(o, p)); });
+    /** A company's activity log, for the platform administrator (platform US-03). */
+    on("get", new RegExp(`${BASE}/platform/operators/([^/]+)/activity$`), ({ match, config }) => {
+        platformFrom(config);
+        find(S.operators, match[1], "bus company");
+        useTenant(match[1]);
+        return [...S.audit].sort((a, b) => b.at - a.at).slice(0, 200);
+    });
     const saveOperator = (id: string | null, body: any, config: any) => {
         const who = platformFrom(config);
         const o = { name: String(body?.name ?? "").trim(), code: String(body?.code ?? "").trim().toUpperCase(), phone: body?.phone ? normGhPhone(body.phone) ?? body.phone : null,
@@ -1441,16 +1557,26 @@ export const registerTicketing = (on: On) => {
         if (S.operators.some((x) => x.code === o.code && x.id !== id)) fields({ code: "Another company already uses this code." });
         let rec: Operator;
         if (id) { rec = find(S.operators, id, "bus company"); Object.assign(rec, o); }
-        else { rec = { id: newId("op"), ...o }; S.operators.push(rec); }
+        else { rec = { id: newId("op"), ...o }; S.operators.push(rec); addTenant(rec); }
         audit(who.name, id ? "Changed a bus company" : "Added a bus company", rec.name, o.status === "SUSPENDED" ? "Suspended" : null);
         return operatorRow(rec);
     };
     on("post", new RegExp(`${BASE}/platform/operators$`), ({ body, config }) => saveOperator(null, body, config));
     on("put", new RegExp(`${BASE}/platform/operators/([^/]+)$`), ({ match, body, config }) => saveOperator(match[1], body, config));
-    /** Fees: the operator administrator can see them (they shape settlements), only the platform can change them. */
-    on("get", new RegExp(`${BASE}/platform/fees$`), ({ config }) => { whoFrom(config); return S.fees; });
-    on("put", new RegExp(`${BASE}/platform/fees$`), ({ body, config }) => {
+    /**
+     * M&M's fees, agreed with each company separately (platform US-02). A company's own staff read their company's;
+     * the platform administrator names the company with ?operatorId= and is the only one who can change them.
+     */
+    on("get", new RegExp(`${BASE}/platform/fees$`), ({ params, config }) => {
+        const who = whoFrom(config);
+        const id = params.get("operatorId");
+        if (id && who.roles.includes("SUPER_ADMIN")) { find(S.operators, id, "bus company"); useTenant(id); }
+        return S.fees;
+    });
+    on("put", new RegExp(`${BASE}/platform/fees$`), ({ params, body, config }) => {
         const who = platformFrom(config);
+        const id = params.get("operatorId");
+        if (id) { const o = find(S.operators, id, "bus company"); if (!tenants[o.id]) addTenant(o); useTenant(o.id); }
         const n = (v: unknown) => Number(v);
         const next: PlatformFees = {
             mmCommissionPct: { COUNTER: n(body?.mmCommissionPct?.COUNTER), ONLINE: n(body?.mmCommissionPct?.ONLINE) },
@@ -1458,7 +1584,7 @@ export const registerTicketing = (on: On) => {
         };
         fields(feeProblems(next));
         S.fees = next;
-        audit(who.name, "Changed M&M's fees", "Fees", body?.reason ?? null);
+        audit(who.name, "Changed M&M's fees", `Fees for ${S.operator.name}`, body?.reason ?? null);
         return S.fees;
     });
 
@@ -1469,31 +1595,40 @@ export const registerTicketing = (on: On) => {
      */
     const PUB = `${BASE}/public`;
     const liveOperator = () => S.operator.status === "ACTIVE" && S.policy.onlineBooking.enabled;
-    on("get", new RegExp(`${PUB}/stops$`), () => (liveOperator() ? [...new Set(S.routes.filter((r) => r.active).flatMap((r) => r.stops.map((x) => x.name)))].sort() : []));
+    /** Runs `fn` in every bus company's records in turn and joins the answers (the public site searches them all). */
+    const acrossCompanies = <T,>(fn: () => T[]): T[] => { const all = Object.keys(tenants).flatMap((id) => { useTenant(id); return liveOperator() ? fn() : []; }); useTenant(OP); return all; };
+    /** Switches to the company whose records pass `test`, such as the one that runs a trip. Stays on Sample Express if none does, so the lookup that follows answers 404. */
+    const companyWhere = (test: () => boolean) => { for (const id of Object.keys(tenants)) { useTenant(id); if (test()) return; } useTenant(OP); };
+    on("get", new RegExp(`${PUB}/stops$`), () => [...new Set(acrossCompanies(() => S.routes.filter((r) => r.active).flatMap((r) => r.stops.map((x) => x.name))))].sort());
     on("get", new RegExp(`${PUB}/search$`), ({ params }) => {
-        if (!liveOperator()) return [];
         const n = Math.max(1, Number(params.get("passengers")) || 1);
-        if (n > S.policy.onlineBooking.maxSeatsPerBooking) fields({ passengers: `Book at most ${S.policy.onlineBooking.maxSeatsPerBooking} seats at a time.` });
-        return search(params, "ONLINE").filter((o) => o.seatsFree >= n).map((o) => {
-            const route = routeOf(o.routeId);
-            return { ...o, operatorName: S.operator.name, brandColour: S.operator.brandColour ?? null, fee: S.fees.onlineFeePerSeat,
-                boardingPoint: route.stops.find((x) => x.id === o.fromStopId)!.name, dropPoint: route.stops.find((x) => x.id === o.toStopId)!.name, conditions: policySummary(S.policy) };
-        });
+        // Passengers compare companies (passenger US-02): one list, cheapest and earliest first within each departure time.
+        return acrossCompanies(() => {
+            if (n > S.policy.onlineBooking.maxSeatsPerBooking) return [];
+            return search(params, "ONLINE").filter((o) => o.seatsFree >= n).map((o) => {
+                const route = routeOf(o.routeId);
+                return { ...o, operatorName: S.operator.name, brandColour: S.operator.brandColour ?? null, fee: S.fees.onlineFeePerSeat, maxSeats: S.policy.onlineBooking.maxSeatsPerBooking,
+                    boardingPoint: route.stops.find((x) => x.id === o.fromStopId)!.name, dropPoint: route.stops.find((x) => x.id === o.toStopId)!.name, conditions: policySummary(S.policy) };
+            });
+        }).sort((a, b) => a.boardingAt - b.boardingAt || a.fare - b.fare);
     });
     on("get", new RegExp(`${PUB}/trips/([^/]+)/seats$`), ({ match }) => {
+        companyWhere(() => S.trips.some((t) => t.id === match[1]));
         const t = find(S.trips, match[1], "trip");
         expireHolds(t);
         return { layout: layoutOfBus(t.vehicleId) ?? null, seats: t.seats.map((x) => ({ label: x.label, free: x.state === "AVAILABLE" })) };
     });
     on("post", new RegExp(`${PUB}/holds$`), ({ body }) => {
+        companyWhere(() => S.trips.some((t) => t.id === body?.tripId));
         if (!liveOperator()) fail(409, "Online booking is closed for this company.");
         const h = hold(body, "ONLINE", null);
-        return { bookingIds: h.bookings.map((b) => b.id), seats: h.bookings.map((b) => b.seatLabel), fare: h.bookings[0].fare, fee: S.fees.onlineFeePerSeat, holdExpiresAt: h.holdExpiresAt, numbering: h.numbering };
+        return { bookingIds: h.bookings.map((b) => b.id), seats: h.bookings.map((b) => b.seatLabel), fare: h.bookings[0].fare, fee: S.fees.onlineFeePerSeat, holdExpiresAt: h.holdExpiresAt, numbering: h.numbering, passengerFields: S.policy.passengerFields };
     });
-    on("post", new RegExp(`${PUB}/holds/release$`), ({ body }) => release((body?.bookingIds ?? []).filter((id: string) => S.bookings.find((b) => b.id === id)?.channel === "ONLINE")));
+    on("post", new RegExp(`${PUB}/holds/release$`), ({ body }) => (companyWhere(() => S.bookings.some((b) => b.id === body?.bookingIds?.[0])), release((body?.bookingIds ?? []).filter((id: string) => S.bookings.find((b) => b.id === id)?.channel === "ONLINE"))));
     on("post", new RegExp(`${PUB}/payments$`), ({ body }) => {
         if (!["MOMO", "CARD"].includes(body?.method)) fields({ method: "Pay by Mobile Money or card." });
         const ids: string[] = body?.bookingIds ?? [];
+        companyWhere(() => S.bookings.some((b) => b.id === ids[0]));
         if (ids.some((id) => S.bookings.find((b) => b.id === id)?.channel !== "ONLINE")) fail(403, "These seats weren't held online.");
         const r = pay(body, "", null, "ONLINE");
         return { paymentId: r.payment.id, status: r.payment.status, amount: r.payment.amount };
@@ -1511,6 +1646,7 @@ export const registerTicketing = (on: On) => {
         };
     };
     on("get", new RegExp(`${PUB}/payments/([^/]+)$`), ({ match }) => {
+        companyWhere(() => S.payments.some((p) => p.id === match[1]));
         const r = checkPayment(match[1], "", null);
         const ok = r.payment.status === "SUCCESS" && r.bookings.every((b) => b.status === "CONFIRMED");
         const lapsed = r.bookings.some((b) => b.status === "CANCELLED");
@@ -1520,7 +1656,9 @@ export const registerTicketing = (on: On) => {
     const ownBooking = (ref: unknown, phone: unknown) => {
         const r = parseTicketCode(String(ref ?? ""))?.ref;
         const ph = normGhPhone(String(phone ?? ""));
-        const b = r && ph ? S.bookings.find((x) => x.ref === r && x.passenger.phone === ph && x.status !== "HELD") : undefined;
+        const match = (x: Booking) => x.ref === r && x.passenger.phone === ph && x.status !== "HELD";
+        if (r && ph) companyWhere(() => S.bookings.some(match));
+        const b = r && ph ? S.bookings.find(match) : undefined;
         return b ?? fail(404, "No booking matches this reference and phone number.");
     };
     on("get", new RegExp(`${PUB}/booking$`), ({ params }) => publicTicket(ownBooking(params.get("ref"), params.get("phone"))));
@@ -1636,7 +1774,7 @@ export const registerTicketing = (on: On) => {
     // Sample money for today, so finance has something to reconcile from the start.
     {
         const now = Date.now();
-        const sh: Shift = { id: newId("shift"), operatorId: OP, officerName: "Yaw Boakye", terminalId: "term-acc", openedAt: now - 6 * 3_600_000, openingFloat: 100, status: "OPEN" };
+        const sh: Shift = { id: newId("shift"), operatorId: S.operator.id, officerName: "Yaw Boakye", terminalId: "term-acc", openedAt: now - 6 * 3_600_000, openingFloat: 100, status: "OPEN" };
         S.shifts.push(sh);
         const paidRef = (m: string, i: number) => (m === "MOMO" ? `MP${now - i}` : m === "CARD" ? `CD${now - i}` : null);
         S.bookings.filter((b) => !b.paymentId && b.paymentMethod && b.status !== "HELD").forEach((b, i) => {
@@ -1657,7 +1795,7 @@ export const registerTicketing = (on: On) => {
         // A payment that arrived after its hold ran out: no ticket was issued.
         const t3 = S.trips.find((t) => t.routeId === "route-acc-tdi" && t.kind === "SCHEDULED" && t.status === "PLANNED" && t.seats.length);
         if (t3) {
-            const late: Booking = { id: newId("bk"), ref: makeTicketRef(++refSeq), operatorId: OP, tripId: t3.id, seatLabel: null, fromStopId: "acc", toStopId: "tdi", passenger: { name: "Nana Yeboah", phone: "0245550101" }, fare: 120, status: "CANCELLED", channel: "ONLINE", printCount: 0 };
+            const late: Booking = { id: newId("bk"), ref: makeTicketRef(++refSeq), operatorId: S.operator.id, tripId: t3.id, seatLabel: null, fromStopId: "acc", toStopId: "tdi", passenger: { name: "Nana Yeboah", phone: "0245550101" }, fare: 120, status: "CANCELLED", channel: "ONLINE", printCount: 0 };
             S.bookings.push(late);
             const p: Payment = { id: newId("pay"), bookingIds: [late.id], amount: 120, method: "MOMO", status: "SUCCESS", createdAt: now - 2 * 3_600_000, verifiedAt: now - 2 * 3_600_000 + 13 * 60_000, providerRef: `MP${now}-L`, late: true, payerPhone: "0245550101", network: "MTN" };
             S.payments.push(p);
@@ -1675,7 +1813,7 @@ export const registerTicketing = (on: On) => {
         }
         const expected = expectedCash(sh.openingFloat, S.transactions.filter((t) => t.shiftId === sh.id));
         Object.assign(sh, { status: "CLOSED", closedAt: now - 10 * 60_000, expectedCash: expected, countedCash: expected - 3.5, handedTo: "Ama Serwaa", note: "Gave too much change to one passenger" });
-        S.shifts.push({ id: newId("shift"), operatorId: OP, officerName: "Grace Asamoah", terminalId: "term-ksi", openedAt: now - 9 * 3_600_000, openingFloat: 50, status: "CLOSED", closedAt: now - 4 * 3_600_000, expectedCash: 50, countedCash: 50, handedTo: "Daniel Kumi", note: null });
+        S.shifts.push({ id: newId("shift"), operatorId: S.operator.id, officerName: "Grace Asamoah", terminalId: "term-ksi", openedAt: now - 9 * 3_600_000, openingFloat: 50, status: "CLOSED", closedAt: now - 4 * 3_600_000, expectedCash: 50, countedCash: 50, handedTo: "Daniel Kumi", note: null });
         audit("Abena Owusu", "Changed fares", "ACC-KSI", "New fuel prices");
         audit("Abena Owusu", "Switched an account off", "Mercy Otoo", "Left the company");
     }

@@ -7,7 +7,7 @@
 import axios from "axios";
 import { API_ENDPOINTS } from "../config/api";
 import type { Result } from "./fleetService";
-import type { Booking, Passenger, Route, SeatLayout, SeatNumbering, Trip, TripOffer } from "../utils/ticketingRules";
+import type { Booking, Passenger, Route, SeatLayout, SeatNumbering, TicketingPolicy, Trip, TripOffer } from "../utils/ticketingRules";
 
 const client = axios.create({ baseURL: `${API_ENDPOINTS.TICKETING}/public`, headers: { "Content-Type": "application/json", "ngrok-skip-browser-warning": "true" }, timeout: 30000 });
 
@@ -26,7 +26,7 @@ async function call<T>(method: "get" | "post", path: string, body?: unknown, par
 }
 
 export type PublicOffer = TripOffer & { operatorName: string; brandColour: string | null; fee: number; boardingPoint: string; dropPoint: string; conditions: string[] };
-export interface PublicHold { bookingIds: string[]; seats: (string | null)[]; fare: number; fee: number; holdExpiresAt: number; numbering: SeatNumbering }
+export interface PublicHold { bookingIds: string[]; seats: (string | null)[]; fare: number; fee: number; holdExpiresAt: number; numbering: SeatNumbering; passengerFields: TicketingPolicy["passengerFields"] }
 /** A passenger's own ticket. Holds only their own details. */
 export interface PublicTicket {
     booking: Pick<Booking, "ref" | "status" | "seatLabel" | "fare" | "fromStopId" | "toStopId" | "qrCode" | "paymentMethod" | "issue" | "printCount"> & { passenger: Pick<Passenger, "name" | "phone"> };

@@ -173,10 +173,13 @@ export const ticketingService = {
     activityLog: (f: Period & { q?: string }) => call<AuditEntry[]>("get", "/audit/log", undefined, f),
 
     // Platform administration (phase 8: M&M's SUPER_ADMIN)
-    listOperators: () => call<OperatorRow[]>("get", "/platform/operators"),
+    listOperators: (p?: Period) => call<OperatorRow[]>("get", "/platform/operators", undefined, p),
+    performance: (p: Period) => call<{ rows: TerminalPerformance[]; from: number; to: number }>("get", "/performance", undefined, p),
+    operatorActivity: (id: string) => call<AuditEntry[]>("get", `/platform/operators/${id}/activity`),
     saveOperator: (id: string | null, o: OperatorInput) => call<OperatorRow>(id ? "put" : "post", id ? `/platform/operators/${id}` : "/platform/operators", o),
-    getFees: () => call<PlatformFees>("get", "/platform/fees"),
-    saveFees: (f: PlatformFees) => call<PlatformFees>("put", "/platform/fees", f),
+    /** The caller's own company's fees; the platform administrator can name another company. */
+    getFees: (operatorId?: string) => call<PlatformFees>("get", "/platform/fees", undefined, operatorId ? { operatorId } : undefined),
+    saveFees: (f: PlatformFees, operatorId?: string) => call<PlatformFees>("put", "/platform/fees", f, operatorId ? { operatorId } : undefined),
 
     // Bus cargo for the Parcel Hub (phase 8). Parcel staff use these from the Parcel Hub.
     cargoTrips: () => call<CargoTrip[]>("get", "/pms/trips"),
@@ -185,7 +188,16 @@ export const ticketingService = {
     handOverCargo: (tripId: string, ref: string, receivedBy: string) => call<CargoTrip>("post", `/pms/trips/${tripId}/cargo/${encodeURIComponent(ref)}/handover`, { receivedBy }),
 };
 
-export interface OperatorRow { operator: Operator; terminals: number; buses: number; staff: number }
+/** One terminal's results in a period, for the operator administrator (operator admin US-06). */
+export interface TerminalPerformance {
+    terminal: { id: string; name: string; code: string };
+    trips: number; departed: number; delayed: number; cancelled: number;
+    seatsOffered: number; seatsSold: number; occupancyPct: number | null;
+    sales: number; refunds: number; net: number; online: number;
+}
+
+/** One company on the platform page, with its tickets and what M&M earned from them in the period asked for. */
+export interface OperatorRow { operator: Operator; terminals: number; buses: number; staff: number; tickets: number; ticketMoney: number; mmEarnings: number; fees: PlatformFees }
 export type OperatorInput = Pick<Operator, "name" | "code" | "phone" | "email" | "brandColour" | "status">;
 /** A trip as the Parcel Hub sees it: no passengers. */
 export interface CargoTrip {
@@ -223,7 +235,7 @@ export interface DriverView {
     cargo: { ref: string; description: string; weightKg: number; toStopId: string }[];
 }
 
-export interface HoldResult { bookings: Booking[]; holdExpiresAt: number; numbering: SeatNumbering }
+export interface HoldResult { bookings: Booking[]; holdExpiresAt: number; numbering: SeatNumbering; passengerFields: TicketingPolicy["passengerFields"] }
 export type PayInput = {
     bookingIds: string[];
     passengers: Passenger[];

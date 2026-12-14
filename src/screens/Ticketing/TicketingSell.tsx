@@ -200,7 +200,10 @@ const PayStep = ({ offer, hold, people, setPeople, onBack, onPending, onPaid }: 
                         <legend className="px-1 text-sm font-medium">{hold.numbering === "NUMBERED" ? `Seat ${b.seatLabel}` : `Passenger ${i + 1}`}</legend>
                         <Field label="Full name" error={errors[`${i}.name`]}><Input value={people[i].name} onChange={(e) => set(i, "name", e.target.value)} autoComplete="off" /></Field>
                         <Field label="Phone (for the ticket SMS)" error={errors[`${i}.phone`]}><Input inputMode="tel" value={people[i].phone} onChange={(e) => set(i, "phone", e.target.value)} placeholder="024 000 0000" /></Field>
-                        <Field label="Next of kin phone" hint="Optional" error={errors[`${i}.nextOfKinPhone`]}><Input inputMode="tel" value={people[i].nextOfKinPhone ?? ""} onChange={(e) => set(i, "nextOfKinPhone", e.target.value)} /></Field>
+                        {/* The other details are the ones the company asks for (Set-up, Policies). */}
+                        {hold.passengerFields.nextOfKinPhone !== "OFF" && <Field label="Next of kin phone" hint={hold.passengerFields.nextOfKinPhone === "OPTIONAL" ? "Optional" : undefined} error={errors[`${i}.nextOfKinPhone`]}><Input inputMode="tel" value={people[i].nextOfKinPhone ?? ""} onChange={(e) => set(i, "nextOfKinPhone", e.target.value)} /></Field>}
+                        {hold.passengerFields.idNumber !== "OFF" && <Field label="ID number" hint={hold.passengerFields.idNumber === "OPTIONAL" ? "Optional" : "Ghana Card or passport"} error={errors[`${i}.idNumber`]}><Input value={people[i].idNumber ?? ""} onChange={(e) => set(i, "idNumber", e.target.value)} autoComplete="off" /></Field>}
+                        {i === 0 && hold.passengerFields.email !== "OFF" && <Field label="Email" hint={hold.passengerFields.email === "OPTIONAL" ? "Optional" : undefined} error={errors[`${i}.email`]}><Input type="email" value={people[i].email ?? ""} onChange={(e) => set(i, "email", e.target.value)} /></Field>}
                     </fieldset>
                 ))}
 

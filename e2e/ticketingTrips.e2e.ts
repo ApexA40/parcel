@@ -17,6 +17,9 @@ test("the seat board shows who is sold, held and boarded", async ({ page }) => {
     await expect(page.getByRole("button", { name: "Seat 31, held for payment" })).toBeVisible();
     await page.getByRole("button", { name: "Seat 10, sold" }).click();
     await expect(page.getByRole("dialog")).toContainText("TK-");
+    await page.keyboard.press("Escape");
+    // The parcels the Parcel Hub loaded on this bus (station master US-05).
+    await expect(page.getByRole("row", { name: /MM-PCL-20417/ })).toContainText("14 kg");
 });
 
 test("delaying a trip tells the passengers", async ({ page }) => {
