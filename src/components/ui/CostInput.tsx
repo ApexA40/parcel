@@ -10,6 +10,7 @@ export interface CostInputProps
   presets?: number[];
   /** When true, show a "Leave blank" button for optional costs */
   allowClear?: boolean;
+  min?: number;
   className?: string;
   inputClassName?: string;
 }
@@ -25,6 +26,7 @@ const CostInput = React.forwardRef<HTMLInputElement, CostInputProps>(
       onChange,
       presets = DEFAULT_PRESETS,
       allowClear = false,
+      min = 0,
       className,
       inputClassName,
       placeholder = "0",
@@ -41,7 +43,7 @@ const CostInput = React.forwardRef<HTMLInputElement, CostInputProps>(
         return;
       }
       const num = parseInt(raw, 10);
-      if (!isNaN(num) && num >= 0) {
+      if (!isNaN(num) && num >= min) {
         onChange(num);
       }
     };
@@ -52,7 +54,7 @@ const CostInput = React.forwardRef<HTMLInputElement, CostInputProps>(
           ref={ref}
           type="number"
           inputMode="numeric"
-          min={0}
+          min={min}
           step={1}
           placeholder={placeholder}
           value={displayValue}

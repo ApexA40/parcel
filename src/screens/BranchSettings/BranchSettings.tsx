@@ -549,8 +549,8 @@ const ChargesPanel = () => {
 
     const save = async () => {
         const value = amount.trim() === "" ? null : Number(amount);
-        if (enabled && (value === null || !Number.isFinite(value) || value <= 0)) {
-            showToast("Enter the pickup charge, or switch it off", "error");
+        if (enabled && (value === null || !Number.isFinite(value) || value < 10)) {
+            showToast("Pickup charge must be at least GHC 10", "error");
             return;
         }
         setSaving(true);
@@ -576,7 +576,7 @@ const ChargesPanel = () => {
     return (
         <div className="max-w-xl space-y-5">
             <div>
-                <h2 className="text-base font-semibold text-neutral-900">Pickup charge</h2>
+                <h2 className="text-base font-semibold text-neutral-900">Minimum pickup charge</h2>
                 <p className="text-sm text-[#5d5d5d] mt-1">
                     The amount filled in automatically when staff at {userOfficeName ?? "this station"} create a Pickup Request
                     (a rider collecting a parcel from a sender). Staff can still change it on a request.
@@ -593,12 +593,13 @@ const ChargesPanel = () => {
                 <div>
                     <Label className={labelCls}>Amount per pickup (GHC)</Label>
                     <Input
-                        type="number" min="0" step="0.5" inputMode="decimal"
+                        type="number" min="10" step="0.5" inputMode="decimal"
                         value={amount}
                         onChange={(e) => setAmount(e.target.value)}
                         placeholder="e.g. 10"
                         className={cn(inputCls, "w-48")}
                     />
+                    <p className={hintCls}>Minimum charge is GHC 10.</p>
                 </div>
             )}
             {API_V2 && (

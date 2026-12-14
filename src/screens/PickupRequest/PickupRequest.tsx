@@ -430,6 +430,7 @@ export const PickupRequest = (): JSX.Element => {
                       value={form.pickupCost}
                       onChange={(v) => updateField("pickupCost", v)}
                       placeholder="Optional"
+                      min={10}
                       allowClear
                       className="mt-1"
                       inputClassName="border border-[#d1d1d1] h-9 text-sm"
@@ -450,6 +451,7 @@ export const PickupRequest = (): JSX.Element => {
                       value={form.deliveryCost}
                       onChange={(v) => updateField("deliveryCost", v)}
                       placeholder="Optional"
+                      min={10}
                       allowClear
                       className="mt-1"
                       inputClassName="border border-[#d1d1d1] h-9 text-sm"
