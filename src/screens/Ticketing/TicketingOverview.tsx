@@ -3,10 +3,11 @@
  * Read-only for now; the operator administrator's editing screens arrive in phase 2.
  */
 import { Card, ErrorNote, Loading, Pill, Stat, Table, label, money, statusTone, useLoad } from "../Fleet/fleetUi";
+import { SeatPlan } from "./ticketingUi";
 import { ticketingService, type Result, type TicketingMe, type TicketingSummary } from "../../services/ticketingService";
 import {
     TICKETING_ROLE_LABEL, fareFor, minutesLabel, routeEnds,
-    type Fare, type LayoutCell, type Route, type SeatLayout, type Terminal, type Vehicle,
+    type Fare, type Route, type SeatLayout, type Terminal, type Vehicle,
 } from "../../utils/ticketingRules";
 
 interface Overview {
@@ -127,27 +128,3 @@ const RouteRow = ({ route, fares }: { route: Route; fares: Fare[] }) => {
         </tr>
     );
 };
-
-/** Draws a seat plan from the front of the bus: seats as numbered boxes, the aisle as a gap. */
-const SeatPlan = ({ layout }: { layout: SeatLayout }) => (
-    <figure>
-        <figcaption className="mb-2 flex items-center gap-2 text-sm font-medium text-neutral-800">
-            {layout.name}
-            <Pill tone="gray">{layout.capacity} seats</Pill>
-            <Pill tone={layout.numbering === "NUMBERED" ? "blue" : "amber"}>{layout.numbering === "NUMBERED" ? "Numbered seats" : "Sit anywhere"}</Pill>
-        </figcaption>
-        <div className="inline-block rounded-lg border border-[#e5e7eb] bg-gray-50 p-3" role="img" aria-label={`${layout.name}: ${layout.capacity} seats`}>
-            <div className="mb-2 text-center text-[10px] uppercase tracking-wider text-[#6b7280]">Front</div>
-            {layout.rows.map((row, i) => (
-                <div key={i} className="mb-1 flex gap-1">
-                    {row.map((c, j) => <Cell key={j} cell={c} />)}
-                </div>
-            ))}
-        </div>
-    </figure>
-);
-
-const Cell = ({ cell }: { cell: LayoutCell }) =>
-    cell.kind === "SEAT"
-        ? <div className="flex h-7 w-7 items-center justify-center rounded border border-emerald-300 bg-white text-[11px] font-medium text-emerald-800">{cell.label}</div>
-        : <div className="h-7 w-7" />;

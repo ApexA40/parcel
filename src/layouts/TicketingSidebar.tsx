@@ -44,12 +44,15 @@ export const TicketingSidebar: React.FC<SidebarProps> = ({ isOpen, onToggle }) =
                 </div>
 
                 <nav className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-4 space-y-1" aria-label="Ticketing Hub">
-                    {sections.map((s) => {
+                    {sections.map((s, i) => {
                         const Icon = s.icon;
                         const path = `/ticketing/${s.key}`;
                         const isActive = location.pathname === path;
+                        const heading = s.group !== "main" && sections[i - 1]?.group !== s.group;
                         return (
-                            <Link key={s.key} to={path} onClick={onToggle} aria-current={isActive ? "page" : undefined}
+                            <div key={s.key}>
+                            {heading && <p className="px-3 pb-1 pt-4 text-[10px] font-semibold uppercase tracking-wider text-gray-500">{s.group}</p>}
+                            <Link to={path} onClick={onToggle} aria-current={isActive ? "page" : undefined}
                                 className={`group flex items-center gap-3 rounded-lg px-3 py-2.5 font-medium transition-all duration-200 ${isActive
                                     ? "bg-gradient-to-r from-emerald-600 to-emerald-700 text-white shadow-lg shadow-emerald-600/30"
                                     : "text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800/50 hover:translate-x-1"}`}>
@@ -58,6 +61,7 @@ export const TicketingSidebar: React.FC<SidebarProps> = ({ isOpen, onToggle }) =
                                 </div>
                                 <span className="text-sm">{s.label}</span>
                             </Link>
+                            </div>
                         );
                     })}
                 </nav>

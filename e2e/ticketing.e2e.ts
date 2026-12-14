@@ -23,7 +23,8 @@ test("a ticketing officer lands in the Ticketing Hub and sees the company's set-
 
 test("finance covers every terminal", async ({ page }) => {
     await login(page, "finance");
-    await expect(page).toHaveURL(/\/ticketing\/overview$/);
+    await expect(page).toHaveURL(/\/ticketing\/reconciliation$/);
+    await page.getByRole("link", { name: "Overview" }).click();
     await expect(page.getByText("You cover every terminal.")).toBeVisible();
 });
 

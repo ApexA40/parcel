@@ -1,4 +1,6 @@
 import { lazy } from "react";
+import { BusCargo } from "./screens/BusCargo/BusCargo";
+import { PublicBooking } from "./screens/Book/PublicBooking";
 import { RouteSuspense } from "./components/RouteSuspense";
 import { HrLayout } from "./layouts/HrLayout";
 import { CcLayout } from "./layouts/CcLayout";
@@ -32,7 +34,7 @@ import { Landing } from "./screens/Landing/Landing";
 import { API_V2 } from "./config/api";
 
 // Every screen except the landing and login pages loads on demand, so the first download stays small.
-const TicketingOverview = lazy(() => import("./screens/Ticketing/TicketingOverview").then((m) => ({ default: m.TicketingOverview })));
+const TicketingHub = lazy(() => import("./screens/Ticketing/TicketingHub").then((m) => ({ default: m.TicketingHub })));
 const CcHub = lazy(() => import("./screens/Contact/CcHub").then((m) => ({ default: m.CcHub })));
 const PeopleHub = lazy(() => import("./screens/People/PeopleHub").then((m) => ({ default: m.PeopleHub })));
 const MyHR = lazy(() => import("./screens/People/MyHR").then((m) => ({ default: m.MyHR })));
@@ -133,6 +135,9 @@ export const App = (): JSX.Element => {
                               <Route path="/p/:parcelId" element={<ParcelScan />} />
                               <Route path="/scan" element={<ParcelScan />} />
                               <Route path="/receive" element={<CustomerParcelHub />} />
+                              {/* Public bus booking (Ticketing Hub phase 8). No sign-in. */}
+                              <Route path="/book" element={<PublicBooking />} />
+                              <Route path="/book/manage" element={<PublicBooking />} />
 
                               {/* ── Partner Portal ── */}
                               <Route path="/partner/apply" element={<PartnerApply />} />
@@ -161,6 +166,7 @@ export const App = (): JSX.Element => {
                               <Route path="/parcel/preferences" element={<Navigate to="/parcel/settings" replace />} />
                               <Route path="/parcel/cash-up" element={<ProtectedRoute allowedRoles={["MANAGER"]}><ParcelLayout><CounterCashUp /></ParcelLayout></ProtectedRoute>} />
                               <Route path="/parcel/branch-settings" element={<ProtectedRoute allowedRoles={["MANAGER"]}><ParcelLayout><BranchSettings /></ParcelLayout></ProtectedRoute>} />
+                              <Route path="/parcel/bus-cargo" element={<ProtectedRoute allowedRoles={PARCEL_ROLES}><ParcelLayout><BusCargo /></ParcelLayout></ProtectedRoute>} />
                               <Route path="/parcel/help" element={<ProtectedRoute allowedRoles={PARCEL_ROLES}><ParcelLayout><Help /></ParcelLayout></ProtectedRoute>} />
 
                               {/* Parcel flow sub-pages (layout-less, keep MainLayout for now) */}
@@ -210,7 +216,7 @@ export const App = (): JSX.Element => {
                               ════════════════════════════════ */}
                               <Route path="/ticketing" element={<Navigate to={TICKETING_LIVE ? "/ticketing/overview" : "/"} replace />} />
                               {TICKETING_LIVE ? (
-                                <Route path="/ticketing/overview" element={<ProtectedRoute allowedRoles={TICKETING_HUB_ROLES}><TicketingLayout><TicketingOverview /></TicketingLayout></ProtectedRoute>} />
+                                <Route path="/ticketing/:section" element={<ProtectedRoute allowedRoles={TICKETING_HUB_ROLES}><TicketingLayout><TicketingHub /></TicketingLayout></ProtectedRoute>} />
                               ) : (
                                 <Route path="/ticketing/*" element={<Navigate to="/" replace />} />
                               )}
