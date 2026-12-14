@@ -37,3 +37,6 @@ dist-ssr
 # Playwright
 test-results/
 playwright-report/
+
+# Docs
+docs/
