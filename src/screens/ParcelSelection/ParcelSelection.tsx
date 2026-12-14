@@ -640,9 +640,11 @@ export const ParcelSelection = (): JSX.Element => {
 
                             {riderStep === "plan" ? (
                                 <div className="flex flex-col gap-4">
-                                    <p className="text-sm text-[#5d5d5d]">
-                                        The best order to deliver these parcels, starting and ending at the station. Move stops up or down if needed, then assign.
-                                    </p>
+                                    {parcelsToPlan.some((p) => p.receiverLatitude != null && p.receiverLongitude != null) && (
+                                        <p className="text-sm text-[#5d5d5d]">
+                                            The best order to deliver these parcels, starting and ending at the station. Move stops up or down if needed, then assign.
+                                        </p>
+                                    )}
                                     <RoutePlanPanel
                                         parcels={parcelsToPlan}
                                         station={station}
