@@ -89,3 +89,15 @@ test("refund rules must get smaller the later you cancel", async ({ page }) => {
     await page.getByRole("button", { name: "Save policies" }).click();
     await expect(page.getByText("A later cancellation can't get a bigger refund.")).toBeVisible();
 });
+
+test("the company admin sets the union levy and bus owners' share", async ({ page }) => {
+    await asAdmin(page, "policies");
+    await expect(page.getByText(/Set by M&M: commission 2% at the counter/)).toBeVisible();
+    await page.getByLabel("Bus owner's share (%)").fill("150");
+    await page.getByRole("button", { name: "Save policies" }).click();
+    await expect(page.getByText("The owner's share must be from 0 to 100%.")).toBeVisible();
+    await page.getByLabel("Union levy per ticket (GHS)").fill("1.5");
+    await page.getByLabel("Bus owner's share (%)").fill("65");
+    await page.getByRole("button", { name: "Save policies" }).click();
+    await expect(page.getByText("Policies saved").first()).toBeVisible();
+});

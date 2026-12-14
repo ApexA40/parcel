@@ -359,6 +359,16 @@ export interface TicketingPolicy {
         allowFillAndGo: boolean;
     };
     luggage: { freeKg: number; chargePerKg: number };
+    /**
+     * The company's own agreements, used to work out settlements (finance US-03). Set by the operator admin.
+     * M&M's commission and booking fee are not here: the platform administrator sets those (PlatformFees).
+     */
+    shares: {
+        /** The transport union's levy per ticket, in GHS. */
+        unionLevyPerTicket: number;
+        /** What a bus owner gets of the fare left after commission and levy, in %, when the company doesn't own the bus. */
+        ownerSharePct: number;
+    };
 }
 
 export const DEFAULT_POLICY: TicketingPolicy = {
@@ -367,6 +377,7 @@ export const DEFAULT_POLICY: TicketingPolicy = {
     rescheduleFee: 10,
     onlineBooking: { enabled: true, holdMinutes: DEFAULT_HOLD_MINUTES, maxSeatsPerBooking: 6, defaultOnlineSharePercent: 40, allowFillAndGo: false },
     luggage: { freeKg: 20, chargePerKg: 2 },
+    shares: { unionLevyPerTicket: 1, ownerSharePct: 70 },
 };
 
 export const policyProblems = (p: TicketingPolicy): Record<string, string> => {
@@ -383,6 +394,8 @@ export const policyProblems = (p: TicketingPolicy): Record<string, string> => {
     if (!(o.defaultOnlineSharePercent >= 0 && o.defaultOnlineSharePercent <= 100)) e.defaultOnlineSharePercent = "Enter a share from 0 to 100%.";
     if (!(p.luggage.freeKg >= 0)) e.freeKg = "Free luggage can't be negative.";
     if (!(p.luggage.chargePerKg >= 0)) e.chargePerKg = "The charge can't be negative.";
+    if (!(p.shares.unionLevyPerTicket >= 0 && p.shares.unionLevyPerTicket <= 20)) e.unionLevyPerTicket = "The levy must be from GHS 0 to 20.";
+    if (!(p.shares.ownerSharePct >= 0 && p.shares.ownerSharePct <= 100)) e.ownerSharePct = "The owner's share must be from 0 to 100%.";
     return e;
 };
 
@@ -834,7 +847,10 @@ export const reconcile = (
     return { byMethod, exceptions };
 };
 
-/** The fees and shares agreed with M&M, transport unions and vehicle owners (finance US-03). */
+/**
+ * The fees and shares agreed with M&M, transport unions and vehicle owners (finance US-03), put together from
+ * the platform's fees and the company's policy by settlementTerms(). Each saved statement keeps a copy.
+ */
 export interface SettlementTerms {
     /** M&M's commission, as a % of each fare, by where it was sold. */
     mmCommissionPct: { COUNTER: number; ONLINE: number };
@@ -888,9 +904,21 @@ export const settlementLines = (
 export interface AuditEntry { id: string; at: number; by: string; action: string; target: string; reason?: string | null; terminalId?: string | null }
 
 // ── Platform administration and the public site (phase 8) ──────
-/** Set by the M&M platform administrator for every bus company. */
-export interface PlatformFees { terms: SettlementTerms; onlineFeePerSeat: number }
-export const DEFAULT_FEES: PlatformFees = { terms: DEFAULT_TERMS, onlineFeePerSeat: 2 };
+/** M&M's own charges, set by the M&M platform administrator. The operator admin sees them but can't change them. */
+export interface PlatformFees {
+    /** M&M's commission, as a % of each fare, by where it was sold. */
+    mmCommissionPct: { COUNTER: number; ONLINE: number };
+    /** Added to each online seat, paid by the passenger and kept by M&M. */
+    onlineFeePerSeat: number;
+}
+export const DEFAULT_FEES: PlatformFees = { mmCommissionPct: { ...DEFAULT_TERMS.mmCommissionPct }, onlineFeePerSeat: 2 };
+
+/** The terms a settlement uses: M&M's commission from the platform, the levy and owner share from the company. */
+export const settlementTerms = (fees: PlatformFees, policy: Pick<TicketingPolicy, "shares">): SettlementTerms => ({
+    mmCommissionPct: { ...fees.mmCommissionPct },
+    unionLevyPerTicket: policy.shares.unionLevyPerTicket,
+    ownerSharePct: policy.shares.ownerSharePct,
+});
 
 export const operatorProblems = (o: Partial<Operator>): Record<string, string> => {
     const e: Record<string, string> = {};
@@ -905,9 +933,7 @@ export const operatorProblems = (o: Partial<Operator>): Record<string, string> =
 export const feeProblems = (f: PlatformFees): Record<string, string> => {
     const e: Record<string, string> = {};
     const pct = (n: number) => n >= 0 && n <= 30;
-    if (!pct(f.terms.mmCommissionPct.COUNTER) || !pct(f.terms.mmCommissionPct.ONLINE)) e.mmCommissionPct = "Commission must be from 0 to 30%.";
-    if (!(f.terms.unionLevyPerTicket >= 0 && f.terms.unionLevyPerTicket <= 20)) e.unionLevyPerTicket = "The levy must be from GHS 0 to 20.";
-    if (!(f.terms.ownerSharePct >= 0 && f.terms.ownerSharePct <= 100)) e.ownerSharePct = "The owner's share must be from 0 to 100%.";
+    if (!pct(f.mmCommissionPct.COUNTER) || !pct(f.mmCommissionPct.ONLINE)) e.mmCommissionPct = "Commission must be from 0 to 30%.";
     if (!(f.onlineFeePerSeat >= 0 && f.onlineFeePerSeat <= 50)) e.onlineFeePerSeat = "The booking fee must be from GHS 0 to 50.";
     return e;
 };

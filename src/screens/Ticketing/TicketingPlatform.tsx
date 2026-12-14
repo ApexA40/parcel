@@ -75,13 +75,12 @@ const FeesCard = () => {
     const num = (v: string) => (v === "" ? NaN : Number(v));
     const save = async () => { const r = await run(() => ticketingService.saveFees(f), showToast, "Fees saved. New settlements use them"); if (r) setF(r); };
     return (
-        <Card title="Fees and shares">
+        <Card title="M&M's fees">
             <form className="grid gap-3 p-4 sm:grid-cols-3" onSubmit={(e) => { e.preventDefault(); save(); }}>
-                <Field label="M&M commission at the counter (%)" error={errors.mmCommissionPct}><Input type="number" step="0.1" value={f.terms.mmCommissionPct.COUNTER} onChange={(e) => setF({ ...f, terms: { ...f.terms, mmCommissionPct: { ...f.terms.mmCommissionPct, COUNTER: num(e.target.value) } } })} /></Field>
-                <Field label="M&M commission online (%)"><Input type="number" step="0.1" value={f.terms.mmCommissionPct.ONLINE} onChange={(e) => setF({ ...f, terms: { ...f.terms, mmCommissionPct: { ...f.terms.mmCommissionPct, ONLINE: num(e.target.value) } } })} /></Field>
+                <Field label="M&M commission at the counter (%)" error={errors.mmCommissionPct}><Input type="number" step="0.1" value={f.mmCommissionPct.COUNTER} onChange={(e) => setF({ ...f, mmCommissionPct: { ...f.mmCommissionPct, COUNTER: num(e.target.value) } })} /></Field>
+                <Field label="M&M commission online (%)"><Input type="number" step="0.1" value={f.mmCommissionPct.ONLINE} onChange={(e) => setF({ ...f, mmCommissionPct: { ...f.mmCommissionPct, ONLINE: num(e.target.value) } })} /></Field>
                 <Field label="Online booking fee per seat (GHS)" hint="Paid by the passenger, kept by M&M" error={errors.onlineFeePerSeat}><Input type="number" step="0.5" value={f.onlineFeePerSeat} onChange={(e) => setF({ ...f, onlineFeePerSeat: num(e.target.value) })} /></Field>
-                <Field label="Union levy per ticket (GHS)" error={errors.unionLevyPerTicket}><Input type="number" step="0.5" value={f.terms.unionLevyPerTicket} onChange={(e) => setF({ ...f, terms: { ...f.terms, unionLevyPerTicket: num(e.target.value) } })} /></Field>
-                <Field label="Bus owner's share (%)" hint="Of what's left after commission and levy" error={errors.ownerSharePct}><Input type="number" step="1" value={f.terms.ownerSharePct} onChange={(e) => setF({ ...f, terms: { ...f.terms, ownerSharePct: num(e.target.value) } })} /></Field>
+                <p className="text-xs text-[#6b7280] sm:col-span-2">Each bus company's admin sets its union levy and bus owners' share under Set-up, Policies.</p>
                 <div className="flex items-end"><Btn type="submit" disabled={busy}>Save fees</Btn></div>
             </form>
         </Card>

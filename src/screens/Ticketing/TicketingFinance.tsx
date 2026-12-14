@@ -224,7 +224,7 @@ export const TicketingSettlements = () => {
                 <PeriodPicker value={p} onChange={setP}>{canChange && <Btn onClick={save} disabled={busy || !preview.data?.gross}>Save statement</Btn>}</PeriodPicker>
                 {preview.loading && !preview.data ? <Loading /> : preview.error ? <ErrorNote message={preview.error} onRetry={preview.reload} /> : preview.data && (
                     <>
-                        {t && <p className="px-4 pb-2 text-xs text-[#6b7280]">Terms: M&M {t.mmCommissionPct.COUNTER}% at the counter, {t.mmCommissionPct.ONLINE}% online · union {money(t.unionLevyPerTicket)} a ticket · bus owners {t.ownerSharePct}% of what's left</p>}
+                        {t && <p className="px-4 pb-2 text-xs text-[#6b7280]">Terms: M&M {t.mmCommissionPct.COUNTER}% at the counter, {t.mmCommissionPct.ONLINE}% online · union {money(t.unionLevyPerTicket)} a ticket · bus owners {t.ownerSharePct}% of what's left. The company admin sets the levy and owner share in Policies; M&M sets its commission.</p>}
                         <Table head={["Party", "", "Tickets", "Amount"]}>
                             {preview.data.lines.map((l) => <tr key={l.party}><td className="px-3 py-2">{l.party}</td><td className="px-3 py-2 text-xs text-[#6b7280]">{PARTY_WORD[l.kind]}</td><td className="px-3 py-2">{l.tickets}</td><td className="px-3 py-2 text-right">{money(l.amount)}</td></tr>)}
                             <tr className="font-semibold"><td className="px-3 py-2">Ticket money collected</td><td /><td /><td className="px-3 py-2 text-right">{money(preview.data.gross)}</td></tr>

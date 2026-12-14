@@ -463,6 +463,20 @@ describe("ticketing sample backend", () => {
             expect(saved.number).toMatch(/^ST-\d{4}$/);
             expect((await finance().get("/finance/statements")).data[0].id).toBe(saved.id);
         });
+
+        it("settles with the levy and owner share the company admin set, and M&M's commission", async () => {
+            const admin = client("admin");
+            const p = (await admin.get("/policy")).data;
+            expect((await err(admin.put("/policy", { ...p, shares: { unionLevyPerTicket: 1, ownerSharePct: 120 } }))).status).toBe(400);
+            await admin.put("/policy", { ...p, shares: { unionLevyPerTicket: 1.5, ownerSharePct: 65 } });
+            await client("superadmin").put("/platform/fees", { mmCommissionPct: { COUNTER: 3, ONLINE: 4 }, onlineFeePerSeat: 2 });
+            const st = (await finance().get("/finance/settlement")).data;
+            expect(st.terms).toEqual({ mmCommissionPct: { COUNTER: 3, ONLINE: 4 }, unionLevyPerTicket: 1.5, ownerSharePct: 65 });
+            // Only the platform changes M&M's figures; the operator admin can read them.
+            expect((await err(admin.put("/platform/fees", { mmCommissionPct: { COUNTER: 0, ONLINE: 0 }, onlineFeePerSeat: 0 }))).status).toBe(403);
+            await admin.put("/policy", p);
+            await client("superadmin").put("/platform/fees", { mmCommissionPct: { COUNTER: 2, ONLINE: 5 }, onlineFeePerSeat: 2 });
+        });
     });
 
     describe("platform, public booking and Parcel Hub (phase 8)", () => {

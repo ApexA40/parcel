@@ -1,42 +1,101 @@
-# Ticketing Hub: backend handover
+# Ticketing Hub: what the app needs from the backend
 
-**Area:** web app, Ticketing Hub (`/ticketing/…`) and the public booking site (`/book`), from the M&M TMS user stories (MVP v1.0, 14 December 2026)
-**Frontend status (14 December 2026):** all 8 phases are built and tested on sample data: the staff hub, the platform administration page, the public booking site at `/book`, and the Parcel Hub's Bus Cargo page.
+For the backend developer. The frontend for the Ticketing Hub is finished on sample data, from the M&M TMS user stories (MVP v1.0): operator set-up, trips, counter sales and cashier shifts, boarding and the driver's page, finance and audit, platform administration, the public booking site at `/book`, and Bus Cargo in the Parcel Hub. This note lists what the app expects from the server, and where we had to decide something the user stories left open.
 
-The Ticketing Hub is a third workspace next to the Parcel Hub and the Delivery Hub, for bus terminal ticketing. Every screen runs on a sample backend that behaves the way the real one must.
-
-**To see the screens:**
-
-1. Run `npm run dev:mock`.
-2. Log in with any password as one of the users below.
-
-| Phone | Person | Role | Lands on |
-|---|---|---|---|
-| 0200000010 | Ama Serwaa | Station master (Accra) | Trips |
-| 0200000011 | Yaw Boakye | Ticketing officer **and** boarding officer (Accra) | Overview |
-| 0200000012 | Efua Mensah | Boarding officer (Accra) | Boarding |
-| 0200000013 | Kwabena Ofori | Driver | My trips |
-| 0200000014 | Adwoa Badu | Finance officer | Reconciliation |
-| 0200000015 | Kojo Nyarko | Auditor | Activity log |
-| 0200000001 | Abena Owusu | Admin (the bus company's operator administrator) | Admin dashboard; Ticketing Hub through the hub switcher |
-| 0200000006 | Nana Osei | Super admin (M&M platform administrator) | Admin dashboard |
-
-**Where the code is:**
-
-| What | File |
-|---|---|
-| Sample backend (the specification in code) | `src/mocks/ticketingMock.ts` |
-| Sample backend tests (45 tests; each one is an acceptance check for you) | `src/mocks/ticketingMock.test.ts` |
-| Shared rules and record shapes, used by both the screens and the sample backend | `src/utils/ticketingRules.ts` |
-| The API client: every call the screens make | `src/services/ticketingService.ts` |
-
-**Where this note and the sample backend disagree, ask: one of them is wrong.**
-
-The hub stays hidden on the live site until `VITE_TICKETING=true` is set.
+**The user stories still apply.** This note adds what they leave open: endpoints, record shapes, error wording and the server-side checks. Where this note and the sample backend disagree, ask us: one of them is wrong.
 
 ---
 
-## 1. Decisions made, and what we need you to confirm
+## 1. How to see what the app expects
+
+- **Run it on sample data:** `npm run dev:mock`, then log in with any password:
+
+  | Phone | Person | Role | Lands on |
+  |---|---|---|---|
+  | 0200000010 | Ama Serwaa | Station master (Accra) | Trips |
+  | 0200000011 | Yaw Boakye | Ticketing officer **and** boarding officer (Accra) | Overview |
+  | 0200000012 | Efua Mensah | Boarding officer (Accra) | Boarding |
+  | 0200000013 | Kwabena Ofori | Driver | My trips |
+  | 0200000014 | Adwoa Badu | Finance officer | Reconciliation |
+  | 0200000015 | Kojo Nyarko | Auditor | Activity log |
+  | 0200000001 | Abena Owusu | Admin (the bus company's operator administrator) | Admin dashboard; Ticketing Hub through the hub switcher |
+  | 0200000006 | Nana Osei | Super admin (M&M platform administrator) | Admin dashboard; Ticketing Hub, Platform |
+  | 0200000003 | | Parcel front desk | Parcel Hub, Bus Cargo |
+
+  Nothing leaves the browser in this mode. The public booking site is at `/book` (no sign-in). Mobile Money payments confirm after a few seconds; card payments after 3 seconds.
+- **Reference backend.** The sample backend runs in the browser and behaves the way the real one must. Use it as a worked example of each endpoint, including validation and error messages:
+  - [src/mocks/ticketingMock.ts](../src/mocks/ticketingMock.ts): every endpoint;
+  - [src/mocks/ticketingMock.test.ts](../src/mocks/ticketingMock.test.ts): 46 tests, each an acceptance check for you.
+- **Field names and types.** These files are the contract:
+  - [src/utils/ticketingRules.ts](../src/utils/ticketingRules.ts): every record, and the rules;
+  - [src/services/ticketingService.ts](../src/services/ticketingService.ts): every staff request and response shape;
+  - [src/services/publicBookingService.ts](../src/services/publicBookingService.ts): the public site's requests.
+
+  The rule functions in `ticketingRules.ts` (`policyProblems`, `roleConflict`, `boardingRefusal`, `refundFor`, `luggageCharge`, `reconcile`, `settlementLines`, `settlementTerms` and the others) are plain TypeScript. Port them as they are, so the server and the app agree.
+
+---
+
+## 2. What we need, in order
+
+Everything under `/api-ticketing`, with the Bearer token (except `/public/*`). Until these exist, the hub stays hidden (`VITE_TICKETING` is off). Each stage can go to the test server on its own; the details of every endpoint are in section 3.
+
+### Stage 1: accounts and set-up
+
+| Area | Endpoints the app calls |
+|---|---|
+| Login | `roles[]` in the login response, the six new roles, department `TICKETINGHUB`, a terminal per person (section 3.1) |
+| Who am I | `GET /me`, `GET /summary` |
+| Set-up | `/terminals`, `/vehicle-owners`, `/vehicles`, `/drivers`, `/routes`, `/fares`, `/schedules`, `/seat-layouts`, `/policy`, `/staff` (`GET`, `POST`, `PUT /{id}`), `POST /staff/{id}/active`, `/reset-access` |
+
+### Stage 2: trips, counter sales and shifts
+
+| Area | Endpoints the app calls |
+|---|---|
+| Trips | `GET /trips`, `GET /trips/{id}`, `POST /trips/generate`, `POST /trips`, `POST /trips/{id}/assign`, `/sales`, `/delay`, `/cancel`, `/block-seat`, `/boarding`, `/depart`, `/arrive`, `/queue`, `POST /bookings/{id}/move` |
+| Selling | `GET /stops`, `GET /search`, `POST /holds`, `POST /holds/release`, `POST /payments`, `GET /payments/{id}`, `POST /payments/{id}/callback` |
+| Approvals | `GET /approvals`, `POST /approvals/{paymentId}` |
+| Bookings | `GET /bookings`, `GET /bookings/{id}`, `POST /bookings/{id}/print`, `/sms`, `/seat`, `/reschedule`, `/cancel`, `/luggage` |
+| Shift | `GET /shifts/current`, `POST /shifts/open`, `POST /shifts/close` |
+
+Plus the server work in section 3.7: seat locking, holds that lapse, payment verification with the provider, idempotent ticket issuing and signed QR codes. **This is not optional.**
+
+### Stage 3: boarding and the driver
+
+| Area | Endpoints the app calls |
+|---|---|
+| Boarding | `GET /boarding/trips`, `GET /boarding/trips/{id}`, `POST /trips/{id}/board`, `POST /trips/{id}/unboard` |
+| Luggage | `GET /luggage`, `POST /luggage/{id}/collect` |
+| Driver | `GET /driver/trips`, `GET /driver/trips/{id}`, `POST /driver/trips/{id}/report` |
+
+### Stage 4: finance and audit
+
+| Area | Endpoints the app calls |
+|---|---|
+| Money | `GET /finance/transactions`, `GET /finance/reconciliation`, `POST /finance/exceptions/resolve`, `POST /finance/adjustments` |
+| Refunds | `GET /refunds`, `POST /refunds/{id}` |
+| Shifts | `GET /finance/shifts`, `POST /finance/shifts/{id}/review` |
+| Settlements | `GET /finance/settlement`, `GET /finance/statements`, `POST /finance/statements` |
+| Audit | `GET /audit/log` |
+
+Plus a daily import of each payment provider's settlement report (section 3.9).
+
+### Stage 5: platform, public booking site and Parcel Hub
+
+| Area | Endpoints the app calls |
+|---|---|
+| Platform | `GET /platform/operators`, `POST /platform/operators`, `PUT /platform/operators/{id}`, `GET /platform/fees`, `PUT /platform/fees` |
+| Public site | `GET /public/stops`, `/public/search`, `/public/trips/{id}/seats`, `POST /public/holds`, `/public/holds/release`, `/public/payments`, `GET /public/payments/{id}`, `GET /public/booking`, `POST /public/booking/cancel`, `/public/booking/reschedule` |
+| Parcel Hub | `GET /pms/trips`, `POST /pms/trips/{id}/cargo`, `DELETE /pms/trips/{id}/cargo/{ref}`, `POST /pms/trips/{id}/cargo/{ref}/handover` |
+
+Plus rate limits and a one-time code on the public site (section 3.12.2).
+
+**Errors.** The app shows the server's `message` to staff word for word, so write it for them ("Seat 4 was just taken. Pick another seat.", not "Conflict"). For a 400, put field errors in `data` as `{ field: message }`; the app shows each one under its field. Full rules in section 3.2.
+
+---
+
+## 3. What we decided, and how each part works
+
+### Decisions we need you to confirm
 
 1. **Each bus company (operator) is a tenant.** We reuse the existing multi-company setup:
    - a company's `ADMIN` is its operator administrator;
@@ -45,18 +104,10 @@ The hub stays hidden on the live site until `VITE_TICKETING=true` is set.
    **Please confirm this works for you.**
 2. **The public booking site lives in this app at `/book`**, like `/receive` for parcel customers.
 3. **Seats for MVP:** a passenger who gets on or off at a middle stop still holds the seat for the whole trip. Only the price differs (brief section 11).
-4. **Placeholder business figures.** The business must still confirm these. They are settings, not code:
-   - refund tiers: 100% back 24 h or more before departure, 50% back 2 h or more before
-   - trip changes allowed until 2 h before departure, fee GHS 10
-   - online share 40% of seats
-   - luggage: 20 kg free, then GHS 2 per kg
-   - M&M commission: 2% at the counter, 5% online
-   - union levy: GHS 1 per ticket
-   - bus owner share: 70%
-   - online booking fee: GHS 2 per seat
+4. **Every money figure is a setting the admins set, never a constant in code.** See section 3.13.
 5. **Driver login.** The sample backend links a driver's login to their driver record by name. You need a real link, such as `driverId` on the staff account.
 
-## 2. Accounts and roles
+### 3.1 Accounts and roles
 
 1. **New role values**, accepted wherever roles are stored, created and returned: `STATION_MASTER`, `TICKET_OFFICER`, `BOARDING_OFFICER`, `TRANSPORT_DRIVER`, `FINANCE_OFFICER`, `AUDITOR`.
    - `TRANSPORT_DRIVER` is a bus driver. It is not `RIDER`, the parcel delivery rider.
@@ -75,10 +126,10 @@ The hub stays hidden on the live site until `VITE_TICKETING=true` is set.
    - Admins, finance and auditors cover every terminal.
    - Terminals could be the existing offices with a type, or a new table. Your choice; please tell us which.
 
-## 3. Rules for every endpoint
+### 3.2 Rules for every endpoint
 
 - **Base path:** `/api-ticketing`.
-  - Every endpoint needs the login token, except `/public/*` (section 13.2).
+  - Every endpoint needs the login token, except `/public/*` (section 3.12.2).
 - **Tenant isolation:** find the operator from the token, never from the request. No request names an operator.
 - **Hub access:** refuse anyone without a ticketing role, `ADMIN` or `SUPER_ADMIN` with 403 and `"The Ticketing Hub is for ticketing staff and administrators."`
 - **Errors:** use `{ "message": "…", "data": { "field": "problem" } }`.
@@ -93,7 +144,7 @@ The hub stays hidden on the live site until `VITE_TICKETING=true` is set.
 - **Error wording:** the messages quoted below are what staff will read. Please keep them, or tell us your wording.
 - **Responses:** a bare record or a `{ message, data }` wrapper both work.
 
-## 4. Records
+### 3.3 Records
 
 The exact shapes are the TypeScript types in `src/utils/ticketingRules.ts`. Summary:
 
@@ -111,7 +162,7 @@ The exact shapes are the TypeScript types in `src/utils/ticketingRules.ts`. Summ
 - **TransportDriver** `{ id, name, phone, licenceNo, licenceExpiry }`
 - **Schedule** `{ id, routeId, kind: SCHEDULED|FILL_AND_GO, departureTime "HH:MM", days [0-6], defaultVehicleId, active }`
 - **StaffMember** `{ id, name, phone, email, roles[], terminalId, active }`
-- **TicketingPolicy** `{ refundTiers[{minHoursBefore, refundPercent}], rescheduleUntilHours, rescheduleFee, onlineBooking{enabled, holdMinutes, maxSeatsPerBooking, defaultOnlineSharePercent, allowFillAndGo}, luggage{freeKg, chargePerKg} }`
+- **TicketingPolicy** `{ refundTiers[{minHoursBefore, refundPercent}], rescheduleUntilHours, rescheduleFee, onlineBooking{enabled, holdMinutes, maxSeatsPerBooking, defaultOnlineSharePercent, allowFillAndGo}, luggage{freeKg, chargePerKg}, shares{unionLevyPerTicket, ownerSharePct} }`
 - **Trip** `{ id, routeId, scheduleId, kind, terminalId, departureAt, delayMinutes, vehicleId, driverId, status: PLANNED|BOARDING|DEPARTED|ARRIVED|CANCELLED, salesOpen, onlineSeats, seats: TripSeat[], queuePosition, departedAt, arrivedAt, history: TripEvent[], reports: DriverReport[], cargo: CargoItem[] }`
   - **TripSeat** `{ label, state: AVAILABLE|HELD|SOLD|BOARDED|BLOCKED, bookingId, heldAt, channel }`
   - **TripEvent** `{ at, by, what, reason }`
@@ -124,9 +175,7 @@ The exact shapes are the TypeScript types in `src/utils/ticketingRules.ts`. Summ
 
 **Ticket reference.** `TK-` plus 6 characters plus a check character (`makeTicketRef` and `isTicketRef`). The check character catches most typing mistakes at the counter and the bus door.
 
----
-
-## 5. Phase 2: operator set-up (operator administrator only)
+### 3.4 Phase 2: operator set-up (operator administrator only)
 
 **Who:** writes are `ADMIN` or `SUPER_ADMIN` only. Anyone else gets 403 with `"Only the operator administrator can change the set-up."`
 
@@ -143,12 +192,12 @@ The exact shapes are the TypeScript types in `src/utils/ticketingRules.ts`. Summ
 | `GET /fares?routeId=`, `PUT /fares?routeId=` | `PUT` body `{ amounts: { "fromStopId>toStopId": number } }` replaces the route's fares. |
 | `GET, POST /schedules`, `PUT /schedules/:id` | |
 | `GET, POST /seat-layouts`, `PUT /seat-layouts/:id` | `PUT` on a plan a bus uses returns 409 `"… Save it as a new plan instead."`. |
-| `GET, PUT /policy` | `PUT` sends the whole policy. |
+| `GET, PUT /policy` | `PUT` sends the whole policy, including `shares` (union levy and owner share, section 3.13). |
 | `GET, POST /staff`, `PUT /staff/:id` | `roleConflict` applies. Terminal roles need a terminal. |
 | `POST /staff/:id/active` `{active, reason}` | A reason is needed to switch someone off. |
 | `POST /staff/:id/reset-access` | Sends a new sign-in code by SMS. Refused for switched-off accounts. |
 
-## 6. Phase 3: trips (station master)
+### 3.5 Phase 3: trips (station master)
 
 **Who:**
 - Reading trips: any ticketing role except a driver-only account, limited to the person's terminal.
@@ -184,7 +233,7 @@ The exact shapes are the TypeScript types in `src/utils/ticketingRules.ts`. Summ
 
 **History:** every change writes to `trip.history` with who, when and why.
 
-## 7. Phases 4 and 5: counter sales and cashier shift (ticketing officer)
+### 3.6 Phases 4 and 5: counter sales and cashier shift (ticketing officer)
 
 **Who:**
 - Selling, payment, print, SMS, seat change, trip change, cancel and luggage: `TICKET_OFFICER` only. Anyone else gets 403 with `"Only ticketing officers sell tickets."`
@@ -194,11 +243,11 @@ The exact shapes are the TypeScript types in `src/utils/ticketingRules.ts`. Summ
 |---|---|
 | `GET /stops` | Stop names for the From and To boxes. |
 | `GET /search?from&to&date` | `TripOffer[]` `{tripId, routeName, kind, fromStopId, toStopId, boardingAt, reportBy, fare, seatsFree, numbering, vehicleReg}`. Leaves out trips whose sales are closed (`salesClosedReason`). |
-| `POST /holds` `{tripId, fromStopId, toStopId, seats[] or count}` | Returns `{ bookings, holdExpiresAt, numbering }`. Sit-anywhere buses send `count`. See section 8. |
+| `POST /holds` `{tripId, fromStopId, toStopId, seats[] or count}` | Returns `{ bookings, holdExpiresAt, numbering }`. Sit-anywhere buses send `count`. See section 3.7. |
 | `POST /holds/release` `{bookingIds}` | |
 | `POST /payments` | See "Taking payment" below. |
 | `GET /payments/:id` | Checks with the provider and issues the tickets once the money is confirmed. Returns `{ payment, bookings }`. |
-| `POST /payments/:id/callback` | The provider's callback. **Must be idempotent** (section 8). |
+| `POST /payments/:id/callback` | The provider's callback. **Must be idempotent** (section 3.7). |
 | `GET /approvals` | Free tickets waiting for approval. |
 | `POST /approvals/:paymentId` `{approve, note}` | `STATION_MASTER` or admin, never the person who asked: 403 `"You can't approve a ticket you asked for."`. Refusing needs a note and releases the seats. |
 | `GET /bookings?q=` | `q` is a ticket reference (with or without dashes) or a phone number. Returns `BookingView[]`. |
@@ -228,7 +277,7 @@ The exact shapes are the TypeScript types in `src/utils/ticketingRules.ts`. Summ
 - a FARE transaction is written;
 - the ticket goes out by SMS.
 
-## 8. Seat and payment integrity (brief section 11). Server work, not optional
+### 3.7 Seat and payment integrity (brief section 11). Server work, not optional
 
 1. **One seat list.** Counter, online and station master all use the same `TripSeat` rows. Two holds on one seat must never both succeed. Use one database transaction with a row lock, or a unique constraint. The loser gets 409 with `"Seat N was just taken. Pick another seat."`
 2. **Holds lapse on the server clock** after `policy.onlineBooking.holdMinutes` (10). Run this before every read of seats. A free ticket waiting for approval doesn't lapse.
@@ -239,7 +288,7 @@ The exact shapes are the TypeScript types in `src/utils/ticketingRules.ts`. Summ
 7. **Boarding is once only**, even if two phones scan the same ticket at the same moment. Use a conditional update.
 8. **A failed print or SMS never creates a second ticket.**
 
-## 9. Phase 6: boarding and the driver
+### 3.8 Phase 6: boarding and the driver
 
 **Boarding: who.** `BOARDING_OFFICER`, `STATION_MASTER` or admin. Anyone else gets 403 with `"Only boarding officers check tickets at the bus."`
 
@@ -286,7 +335,7 @@ The exact shapes are the TypeScript types in `src/utils/ticketingRules.ts`. Summ
   - **doesn't change the timetable**: the station master decides, and their trip page shows the report.
 - `{kind: "ARRIVED", note?}`: only when DEPARTED. It sets the trip ARRIVED.
 
-## 10. Phase 7: finance and audit
+### 3.9 Phase 7: finance and audit
 
 **Who:**
 - Reading: `FINANCE_OFFICER`, `AUDITOR` or admin.
@@ -302,8 +351,8 @@ The exact shapes are the TypeScript types in `src/utils/ticketingRules.ts`. Summ
 | `GET /finance/shifts?status=CLOSED\|REVIEWED` | `ShiftView[]` |
 | `POST /finance/shifts/:id/review` `{note}` | A note is required when the drawer didn't balance. |
 | `POST /finance/adjustments` `{transactionId, amount, reason}` | A new `ADJUSTMENT` record with `linkedTo` set. The original record is never changed. |
-| `GET /finance/settlement?from&to` | `{ lines[{party, kind: MM\|UNION\|OWNER\|OPERATOR, tickets, amount}], gross, terms }` from `settlementLines`. |
-| `GET /finance/statements`, `POST /finance/statements` `{from, to}` | Saves a numbered statement (`ST-0001`) that can never be changed. Refused for future periods and empty ones. |
+| `GET /finance/settlement?from&to` | `{ lines[{party, kind: MM\|UNION\|OWNER\|OPERATOR, tickets, amount}], gross, terms }` from `settlementLines`, with `terms` from `settlementTerms(fees, policy)`. |
+| `GET /finance/statements`, `POST /finance/statements` `{from, to}` | Saves a numbered statement (`ST-0001`) that can never be changed, with a copy of the terms it used. Refused for future periods and empty ones. |
 | `GET /audit/log?from&to&q` | `AuditEntry[]` `{at, by, action, target, reason, terminalId}`, newest first, at most 500. |
 
 **Reconciliation** (`GET /finance/reconciliation`) returns `{ byMethod{CASH, MOMO, CARD, COMPLIMENTARY: {tickets, sales, refunds, other, net, settled}}, exceptions[] }`, computed by `reconcile` in the rules file.
@@ -327,7 +376,7 @@ The exact shapes are the TypeScript types in `src/utils/ticketingRules.ts`. Summ
 
 **What goes in the activity log:** policy, fare and staff changes, account switch-off and access reset, reprints, approvals, refund decisions, shift reviews, adjustments, resolutions, statements, platform changes, and every trip's history. Each entry has who, when, what, on what, and why.
 
-## 11. Notifications (SMS now, email later)
+### 3.10 Notifications (SMS now, email later)
 
 | When | Who gets it |
 |---|---|
@@ -340,23 +389,23 @@ The exact shapes are the TypeScript types in `src/utils/ticketingRules.ts`. Summ
 
 The sample keeps the messages it "sent" in `ticketingState.sms`, with their wording.
 
-## 12. Network outages
+### 3.11 Network outages
 
 The screens don't sell offline (brief section 11). The manual contingency procedure and how it is reconciled afterwards are still a business decision.
 
-## 13. Phase 8: platform, public booking site and Parcel Hub link
+### 3.12 Phase 8: platform, public booking site and Parcel Hub link
 
 The screens are: **Platform** in the Ticketing Hub (super admin only), **`/book`** and **`/book/manage`** (public, no sign-in), and **Bus Cargo** in the Parcel Hub sidebar (`/parcel/bus-cargo`). The public site uses its own API client (`src/services/publicBookingService.ts`) that never sends a staff token.
 
-### 13.1 Platform administration (`SUPER_ADMIN` only)
+#### 3.12.1 Platform administration (`SUPER_ADMIN` only)
 
 | Method and path | Notes |
 |---|---|
 | `GET /platform/operators` | `[{ operator, terminals, buses, staff }]`. **The only endpoint that sees across tenants.** |
 | `POST /platform/operators`, `PUT /platform/operators/:id` | `{name, code, phone, email, brandColour, status}`. `operatorProblems` applies. `code` is unique. |
-| `GET /platform/fees`, `PUT /platform/fees` | `{ terms{mmCommissionPct{COUNTER, ONLINE}, unionLevyPerTicket, ownerSharePct}, onlineFeePerSeat }`. `feeProblems` applies. Operator admins can read the fees; only the platform can change them. |
+| `GET /platform/fees`, `PUT /platform/fees` | M&M's own charges: `{ mmCommissionPct{COUNTER, ONLINE}, onlineFeePerSeat }`. `feeProblems` applies. Any ticketing user can read them (the operator admin sees them on Policies); only the platform can change them. See section 3.13. |
 
-### 13.2 Public booking (`/api-ticketing/public/*`, no sign-in)
+#### 3.12.2 Public booking (`/api-ticketing/public/*`, no sign-in)
 
 **Privacy (passenger US-08):**
 - Passengers never see anyone else's details.
@@ -389,7 +438,7 @@ The screens are: **Platform** in the Ticketing Hub (super admin only), **`/book`
 - Each issued ticket also writes a `BOOKING_FEE` transaction.
 - Card payments go to the provider's card page. The sample approves them after 3 seconds.
 
-### 13.3 Parcel Hub link (parcel staff: `FRONTDESK`, `MANAGER`, admin)
+#### 3.12.3 Parcel Hub link (parcel staff: `FRONTDESK`, `MANAGER`, admin)
 
 **Privacy:** never return passenger details (PMS US-05).
 
@@ -412,14 +461,52 @@ The screens are: **Platform** in the Ticketing Hub (super admin only), **`/book`
 - **The bus arriving doesn't mark the parcel received** (PMS US-04). Someone has to confirm the handover.
 - The Parcel Hub should also be told of departures, delays, cancellations and arrivals by event or webhook, not only by polling.
 
-## 14. Questions for the business (from section 13 of the brief)
+### 3.13 Money figures: set by the admins, not in code
+
+No business figure is fixed in the app. Each is a setting with its own owner, and the app shows them on two screens:
+
+| Figure | Who sets it | Where in the app | Stored in |
+|---|---|---|---|
+| Refund tiers (hours before departure, % back) | Bus company admin | Ticketing Hub, Set-up, Policies | `policy.refundTiers` |
+| Trip changes: until how many hours, and the fee | Bus company admin | Policies | `policy.rescheduleUntilHours`, `rescheduleFee` |
+| Online booking: on or off, hold minutes, seats per booking, share of seats online, fill-and-go online | Bus company admin | Policies | `policy.onlineBooking` |
+| Luggage: free kg, charge per extra kg | Bus company admin | Policies | `policy.luggage` |
+| Union levy per ticket | Bus company admin | Policies, "Settlement shares" | `policy.shares.unionLevyPerTicket` |
+| Bus owner's share | Bus company admin | Policies, "Settlement shares" | `policy.shares.ownerSharePct` |
+| M&M commission, counter and online | M&M platform admin | Ticketing Hub, Platform | `fees.mmCommissionPct` |
+| Online booking fee per seat | M&M platform admin | Platform | `fees.onlineFeePerSeat` |
+
+**What the server must do:**
+- Store the policy per bus company, and M&M's fees once for the platform (or per company, if M&M wants different rates per company: tell us and we'll add it to the Platform page).
+- Validate every save with `policyProblems` and `feeProblems`, and log each change in the activity log.
+- Work settlements out with `settlementTerms(fees, policy)`: M&M's commission from the fees, the levy and owner share from the company's policy.
+- Keep a copy of the terms in each saved statement, so changing a figure later never changes an old statement.
+- Apply the refund, change and luggage figures at the moment of the action, from the server's copy, never from what the browser sends.
+- **The sample figures are only there so the screens have something to show.** A new company on the live system should start with its policy unset, or with figures M&M agrees, and the admin should check them before selling. Sample values: refunds 100% at 24 h and 50% at 2 h; changes until 2 h for GHS 10; 40% online; 20 kg free then GHS 2/kg; union GHS 1; owners 70%; M&M 2% counter and 5% online; booking fee GHS 2.
+
+---
+
+## 4. Questions for the client, not for you
+
+These are business decisions. We'll get answers from M&M and pass them on.
 
 1. Which operator and routes are in the pilot.
 2. Real seat layouts.
 3. Required passenger fields: is an ID number needed?
-4. The refund and change policy.
-5. All fees and shares (section 1.4).
-6. Payment providers, and who owns settlement.
-7. Whether fill-and-go trips can be booked online.
-8. Whether the online booking fee is refunded when the company cancels a trip. The sample says it isn't.
-9. The manual procedure for network outages.
+4. Payment providers, and who owns settlement with them.
+5. Whether fill-and-go trips can be booked online.
+6. Whether the online booking fee is refunded when the company cancels a trip. The sample says it isn't.
+7. Whether M&M's commission is the same for every bus company.
+8. The manual procedure for network outages.
+
+The money figures themselves (refunds, fees, levy, shares) are no longer questions: the admins set them in the app (section 3.13).
+
+---
+
+## 5. How we'll wire it together
+
+1. As each stage reaches the **test server** (`backend-test`), tell us which endpoints are ready.
+2. We point the app at the test server, switch on `VITE_TICKETING` there, and go through each role's screens, writing back what doesn't match (like the HR review).
+3. Payments are tested only with the providers' test accounts and our own phones, never with live accounts or real passengers.
+4. Nothing is tested against the live server. When we look at live data locally, the app blocks every request that would change anything (`VITE_READ_ONLY`).
+5. Once a pilot company is set up and its admin has set its figures, we switch on `VITE_TICKETING` on the live site.

@@ -10,7 +10,7 @@ import {
     DEFAULT_POLICY, TERMINAL_ROLES, cashChange, changeAllowed, expectedCash, journeyOn, luggageCharge, passengerProblems, refundFor, salesClosedReason, shiftDifference, stopTime, TICKETING_HUB_ROLES, atTime, buildLayout, departureBlockers, holdExpired, licenceState, makeTicketRef, moveSeats, seatsFor, startOfDay, driverProblems, fareProblems, layoutProblems, normGhPhone, normRegNumber, ownerProblems,
     policyProblems, boardingRefusal, BOARDING_REFUSAL_TEXT, expectedDeparture, parseTicketCode, type BoardingRefusal, rolesOf, routeProblems, scheduleProblems, staffProblems, terminalProblems, travelPairs, vehicleProblems,
     type Fare, type Operator, type Route, type RouteStop, type Schedule, type SeatLayout, type StaffMember, type Terminal, type TicketingPolicy,
-    DEFAULT_FEES, cargoSpaceLeft, type CargoItem, feeProblems, operatorProblems, policySummary, type PlatformFees, reconcile, settlementLines, type AuditEntry, type ProviderSettlement, type SettlementLine, type SettlementTerms,
+    DEFAULT_FEES, cargoSpaceLeft, type CargoItem, feeProblems, operatorProblems, policySummary, type PlatformFees, reconcile, settlementLines, settlementTerms, type AuditEntry, type ProviderSettlement, type SettlementLine, type SettlementTerms,
     type TransportDriver, type Vehicle, type VehicleOwner, type Booking, type Trip, type Payment, type Transaction, type RefundRequest, type Luggage, type Shift, type TripOffer, type Passenger,
 } from "../utils/ticketingRules";
 
@@ -116,7 +116,7 @@ export const ticketingState = {
     sms: [] as { to: string; text: string; at: number }[],
     // Finance and audit (phase 7)
     feed: [] as ProviderSettlement[],
-    /** Platform fees and shares, set by the M&M platform administrator (phase 8). */
+    /** M&M's commission and booking fee, set by the M&M platform administrator (phase 8). The levy and owner share are in the policy. */
     fees: structuredClone(DEFAULT_FEES) as PlatformFees,
     operators: [operator, coastal] as Operator[],
     audit: [] as AuditEntry[],
@@ -319,13 +319,14 @@ export const registerTicketing = (on: On) => {
     on("put", new RegExp(`${BASE}/policy$`), ({ body, config }) => {
         adminFrom(config);
         const p = body as TicketingPolicy;
-        if (!p?.refundTiers || !p?.onlineBooking || !p?.luggage) fail(400, "Send the whole policy.");
+        if (!p?.refundTiers || !p?.onlineBooking || !p?.luggage || !p?.shares) fail(400, "Send the whole policy.");
         const next: TicketingPolicy = {
             refundTiers: p.refundTiers.map((t) => ({ minHoursBefore: Number(t.minHoursBefore), refundPercent: Number(t.refundPercent) })),
             rescheduleUntilHours: Number(p.rescheduleUntilHours), rescheduleFee: Number(p.rescheduleFee),
             onlineBooking: { enabled: !!p.onlineBooking.enabled, holdMinutes: Number(p.onlineBooking.holdMinutes), maxSeatsPerBooking: Number(p.onlineBooking.maxSeatsPerBooking),
                 defaultOnlineSharePercent: Number(p.onlineBooking.defaultOnlineSharePercent), allowFillAndGo: !!p.onlineBooking.allowFillAndGo },
             luggage: { freeKg: Number(p.luggage.freeKg), chargePerKg: Number(p.luggage.chargePerKg) },
+            shares: { unionLevyPerTicket: Number(p.shares.unionLevyPerTicket), ownerSharePct: Number(p.shares.ownerSharePct) },
         };
         fields(policyProblems(next));
         S.policy = next;
@@ -1392,7 +1393,8 @@ export const registerTicketing = (on: On) => {
             return { gross: Math.round((t.amount + refunded) * 100) / 100, channel: (b?.channel ?? "COUNTER") as "COUNTER" | "ONLINE", owner: owner ? { id: owner.id, name: owner.name } : null };
         });
         const platformFees = S.transactions.filter((t) => t.kind === "BOOKING_FEE" && inPeriod(t.at, p)).reduce((a, t) => a + t.amount, 0);
-        return { ...settlementLines(sales, S.fees.terms, S.operator.name, platformFees), terms: S.fees.terms, from: p.from, to: p.to };
+        const terms = settlementTerms(S.fees, S.policy);
+        return { ...settlementLines(sales, terms, S.operator.name, platformFees), terms, from: p.from, to: p.to };
     };
     on("get", new RegExp(`${BASE}/finance/settlement$`), ({ params, config }) => { moneyReader(config); return statementFor(period(params)); });
     on("get", new RegExp(`${BASE}/finance/statements$`), ({ config }) => { moneyReader(config); return [...S.statements].reverse(); });
@@ -1451,12 +1453,12 @@ export const registerTicketing = (on: On) => {
         const who = platformFrom(config);
         const n = (v: unknown) => Number(v);
         const next: PlatformFees = {
-            terms: { mmCommissionPct: { COUNTER: n(body?.terms?.mmCommissionPct?.COUNTER), ONLINE: n(body?.terms?.mmCommissionPct?.ONLINE) }, unionLevyPerTicket: n(body?.terms?.unionLevyPerTicket), ownerSharePct: n(body?.terms?.ownerSharePct) },
+            mmCommissionPct: { COUNTER: n(body?.mmCommissionPct?.COUNTER), ONLINE: n(body?.mmCommissionPct?.ONLINE) },
             onlineFeePerSeat: n(body?.onlineFeePerSeat),
         };
         fields(feeProblems(next));
         S.fees = next;
-        audit(who.name, "Changed platform fees and shares", "Fees", body?.reason ?? null);
+        audit(who.name, "Changed M&M's fees", "Fees", body?.reason ?? null);
         return S.fees;
     });
 

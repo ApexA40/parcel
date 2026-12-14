@@ -7,10 +7,12 @@ import { Plus, Trash2 } from "lucide-react";
 import { useToast } from "../../components/ui/toast";
 import { Btn, Card, Check, ErrorNote, Field, Input, Loading, money, useLoad, useSubmit } from "../Fleet/fleetUi";
 import { ticketingService } from "../../services/ticketingService";
-import { policyProblems, refundFor, type TicketingPolicy } from "../../utils/ticketingRules";
+import { policyProblems, refundFor, type PlatformFees, type TicketingPolicy } from "../../utils/ticketingRules";
 
 export const TicketingPolicies = () => {
     const { data, error, loading, reload } = useLoad(ticketingService.getPolicy, []);
+    // M&M's charges, shown read-only so the admin sees the whole picture next to their own shares.
+    const fees = useLoad(ticketingService.getFees, []);
     const [p, setP] = useState<TicketingPolicy | null>(null);
     const { busy, errors, setErrors, run } = useSubmit();
     const { showToast } = useToast();
@@ -79,6 +81,15 @@ export const TicketingPolicies = () => {
                 </div>
             </Card>
 
+            <Card title="Settlement shares">
+                <div className="grid gap-3 p-4 sm:grid-cols-2">
+                    <p className="text-sm text-[#4b5563] sm:col-span-2">Your agreements with the transport union and bus owners. Settlements use these figures; each saved statement keeps the figures it used.</p>
+                    <Field label="Union levy per ticket (GHS)" error={errors.unionLevyPerTicket}><Input type="number" min={0} step="0.5" value={p.shares.unionLevyPerTicket} onChange={(e) => setP({ ...p, shares: { ...p.shares, unionLevyPerTicket: num(e.target.value) } })} /></Field>
+                    <Field label="Bus owner's share (%)" hint="Of the fare left after commission and levy, for buses the company doesn't own" error={errors.ownerSharePct}><Input type="number" min={0} max={100} value={p.shares.ownerSharePct} onChange={(e) => setP({ ...p, shares: { ...p.shares, ownerSharePct: num(e.target.value) } })} /></Field>
+                    {fees.data && <MmFees f={fees.data} />}
+                </div>
+            </Card>
+
             <div className="flex justify-end gap-2">
                 <Btn kind="outline" onClick={() => data && setP(structuredClone(data))}>Undo changes</Btn>
                 <Btn onClick={save} disabled={busy}>Save policies</Btn>
@@ -86,3 +97,10 @@ export const TicketingPolicies = () => {
         </div>
     );
 };
+
+/** M&M's figures can only be changed by the platform administrator, so they're plain text here. */
+const MmFees = ({ f }: { f: PlatformFees }) => (
+    <p className="text-xs text-[#6b7280] sm:col-span-2">
+        Set by M&M: commission {f.mmCommissionPct.COUNTER}% at the counter and {f.mmCommissionPct.ONLINE}% online, and a booking fee of {money(f.onlineFeePerSeat)} per online seat, paid by the passenger.
+    </p>
+);
