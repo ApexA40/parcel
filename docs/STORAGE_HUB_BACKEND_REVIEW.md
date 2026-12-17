@@ -17,6 +17,20 @@ Checked on 17 December 2026 against the API docs on **backend-test** (322 endpoi
   - Several response fields use different names from our TypeScript types. The frontend now translates them (`src/services/storageAdapt.ts`), so **no backend rename is needed**.
 - **None of this is on backend-new (the production server) yet.** Production builds call backend-new. Until the backend is deployed there, Storage Hub shows "Storage Hub isn't available on the server yet", and module grants fall back to the role defaults.
 
+## Re-check after the backend fixes (17 Dec 2026)
+
+| # | Status |
+|---|---|
+| 1 Deploy to backend-new | **Not done.** backend-new still has no `/api-storage` endpoints, no modules endpoints, and no `products`/`modules` at login. |
+| 2 Count report locations | **Not done.** Report lines still carry only `itemId, ref, category, description`. |
+| 3 Count `locationNames` | **Done.** |
+| 4 `itemRefs`/`bookingRef` on exceptions, `bookingRef` on overrides | **Done.** |
+| 5 401 for a missing or expired token | **Done.** Checked live: no token → 401, bad token → 401. |
+| 6 Dashboard `kpis` key names | **Still to confirm.** The docs still show an untyped map. The staging test (checklist H) will show any blank tile. |
+| 7 Modules migration | **Partly answered.** The endpoint is now described as "Give existing companies and users their modules (super admin, run once)". `allModules` defaults to `false`. We still need to know what `true` does, and to confirm it was run. |
+
+The frontend already reads the new fields, so no frontend change was needed.
+
 ## Still needed from the backend
 
 | # | What | Why | Size |
