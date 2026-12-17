@@ -1,7 +1,6 @@
 import React, { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { X, InboxIcon, SearchIcon, Layers, Edit, LogOut, CarIcon, ArrowDownToLine, ArrowUpFromLine, Settings, HelpCircle, Building2, Wallet, MessageSquareText, UserRound, Users, Warehouse } from "lucide-react";
-import { hasStorage } from "../screens/Storage/storageSections";
+import { X, InboxIcon, SearchIcon, Layers, Edit, LogOut, CarIcon, ArrowDownToLine, ArrowUpFromLine, Settings, HelpCircle, Building2, Wallet, MessageSquareText, UserRound } from "lucide-react";
 import { CompanyName } from "../components/BrandMark";
 import { useStation } from "../contexts/StationContext";
 import { API_V2 } from "../config/api";
@@ -23,21 +22,18 @@ const navItems = [
     { label: "Counter Cash-up", path: "/parcel/cash-up", icon: Wallet, roles: ["MANAGER"] },
     { label: "Branch Settings", path: "/parcel/branch-settings", icon: Building2, roles: ["MANAGER"] },
     { label: "Send SMS",      path: "/parcel/sms",          icon: MessageSquareText, roles: ["MANAGER"] },
-    { label: "HR Dashboard",  path: "/hr/dashboard",        icon: Users,       roles: ["MANAGER"] },
     { label: "My HR",         path: "/parcel/my-hr",        icon: UserRound,   roles: ["FRONTDESK", "MANAGER"] },
-    { label: "Storage Hub", path: "/storage/dashboard", icon: Warehouse, roles: ["MANAGER", "FRONTDESK"] },
     { label: "Settings",      path: "/parcel/settings",     icon: Settings,    roles: ["FRONTDESK", "MANAGER"] },
     { label: "Help",          path: "/parcel/help",         icon: HelpCircle,  roles: ["FRONTDESK", "MANAGER"] },
 ];
 
 export const ParcelSidebar: React.FC<SidebarProps> = ({ isOpen, onToggle }) => {
     const location = useLocation();
-    const { userRole, logout, currentUser } = useStation();
+    const { userRole, logout } = useStation();
     const { branding } = useBranding();
     const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
-    const storageOn = hasStorage(currentUser?.products);
 
-    const filtered = navItems.filter(item => userRole && item.roles.includes(userRole) && (item.path !== "/storage/dashboard" || storageOn));
+    const filtered = navItems.filter(item => userRole && item.roles.includes(userRole));
 
     return (
         <>
