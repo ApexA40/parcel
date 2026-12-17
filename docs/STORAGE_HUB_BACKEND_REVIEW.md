@@ -22,12 +22,12 @@ Checked on 17 December 2026 against the API docs on **backend-test** (322 endpoi
 | # | Status |
 |---|---|
 | 1 Deploy to backend-new | **Not done.** backend-new still has no `/api-storage` endpoints, no modules endpoints, and no `products`/`modules` at login. |
-| 2 Count report locations | **Not done.** Report lines still carry only `itemId, ref, category, description`. |
+| 2 Count report locations | **Reported done.** The API docs still show only `itemId, ref, category, description`, so confirm it in the staging test (checklist G). |
 | 3 Count `locationNames` | **Done.** |
 | 4 `itemRefs`/`bookingRef` on exceptions, `bookingRef` on overrides | **Done.** |
 | 5 401 for a missing or expired token | **Done.** Checked live: no token → 401, bad token → 401. |
-| 6 Dashboard `kpis` key names | **Still to confirm.** The docs still show an untyped map. The staging test (checklist H) will show any blank tile. |
-| 7 Modules migration | **Partly answered.** The endpoint is now described as "Give existing companies and users their modules (super admin, run once)". `allModules` defaults to `false`. We still need to know what `true` does, and to confirm it was run. |
+| 6 Dashboard `kpis` key names | **Reported done.** Confirm in the staging test (checklist H): no blank tiles. |
+| 7 Modules migration | **Answered.** It gives module access to companies and users created before modules existed. Run it once (super admin). |
 
 The frontend already reads the new fields, so no frontend change was needed.
 
