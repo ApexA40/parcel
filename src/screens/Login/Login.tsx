@@ -43,7 +43,7 @@ export const Login = (): JSX.Element => {
   useEffect(() => {
     if (isAuthenticated && userRole) {
       const timer = setTimeout(() => {
-        navigate(homePathFor(userRole, currentUser?.products, CC_LIVE), { replace: true });
+        navigate(homePathFor(userRole, currentUser, CC_LIVE), { replace: true });
       }, 100);
 
       return () => clearTimeout(timer);
@@ -144,6 +144,7 @@ export const Login = (): JSX.Element => {
           stationId: userData.stationId,
           office: userData.office,
           products: userData.products,
+          modules: userData.modules,
         });
 
         if (userData.stationId) {
@@ -162,7 +163,7 @@ export const Login = (): JSX.Element => {
         }
 
         setTimeout(() => {
-          navigate(homePathFor(normalizedRole, userData.products, CC_LIVE), { replace: true });
+          navigate(homePathFor(normalizedRole, userData, CC_LIVE), { replace: true });
         }, 500);
       }
     } catch (err: any) {

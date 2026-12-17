@@ -24,12 +24,3 @@ export const STORAGE_SECTIONS: { key: string; label: string; title: string; desc
 
 /** Platform roles that may open Storage Hub; what they can do inside comes from GET /me. */
 export const STORAGE_PLATFORM_ROLES = ["ADMIN", "SUPER_ADMIN", "MANAGER", "FRONTDESK", "CALLER", "STORAGE"];
-
-/**
- * Storage Hub needs the backend in docs/STORAGE_HUB_BACKEND_SPEC.md. A company has it when its login says so
- * (products includes "STORAGE"). Older logins don't send products: then VITE_STORAGE_HUB=true (always on with sample data) shows it.
- */
-export const STORAGE_FLAG = import.meta.env.VITE_STORAGE_HUB === "true" || import.meta.env.VITE_USE_MOCK_API === "true";
-export const hasStorage = (products?: string[] | null) => (products ? products.includes("STORAGE") : STORAGE_FLAG);
-/** A company that only uses Storage Hub (no parcels). */
-export const isStorageOnly = (products?: string[] | null) => !!products && products.includes("STORAGE") && !products.includes("PARCEL");

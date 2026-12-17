@@ -65,7 +65,9 @@ The Storage Hub is sold in two ways, and one backend serves both:
 
 ### 2.1 Products
 
-Every company (tenant) has a list of **products**: `["PARCEL"]`, `["STORAGE"]` or both.
+Storage Hub is one of several separate modules. Each person also needs it given to them (`modules` at login). **See `docs/MODULE_ACCESS_BACKEND_SPEC.md`**; it takes precedence over this section where they differ.
+
+Every company (tenant) has a list of **products** (modules): `PARCEL`, `HR`, `CONTACT_CENTRE`, `STORAGE`. A storage-only organisation has `["STORAGE"]`.
 
 **Login.** Add `products` to the login response next to `role`, `companyId` and `companyName`:
 

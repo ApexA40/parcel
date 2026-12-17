@@ -33,6 +33,8 @@ interface User {
     office?: Office; // Office information from login
     /** What the company uses: "PARCEL", "STORAGE" or both. Missing on older logins. */
     products?: string[];
+    /** Modules this person was given; see src/utils/modules.ts. */
+    modules?: string[];
 }
 
 interface StationContextType {

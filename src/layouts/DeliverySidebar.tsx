@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { X, ClipboardListIcon, TruckIcon, DollarSignIcon, PhoneIcon, HomeIcon, CheckCircleIcon, BarChart2, LogOut, SearchIcon, Package, MapPin, Map as MapIcon, Edit, Building2, Wallet, MessageSquareText, Bike, Users, UserRound, Headphones, Warehouse } from "lucide-react";
-import { hasStorage } from "../screens/Storage/storageSections";
+import { canOpen } from "../utils/modules";
 import { CompanyName } from "../components/BrandMark";
 import { useStation } from "../contexts/StationContext";
 import { useBranding } from "../contexts/BrandingContext";
@@ -40,9 +40,8 @@ export const DeliverySidebar: React.FC<SidebarProps> = ({ isOpen, onToggle }) =>
     const { userRole, logout, currentUser } = useStation();
     const { branding } = useBranding();
     const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
-    const storageOn = hasStorage(currentUser?.products);
 
-    const filtered = navItems.filter(item => userRole && item.roles.includes(userRole) && (item.path !== "/storage/dashboard" || storageOn));
+    const filtered = navItems.filter(item => userRole && item.roles.includes(userRole) && canOpen(currentUser, userRole, item.path));
 
     return (
         <>

@@ -340,6 +340,19 @@ export const riderLocationNow = (riderId: string) => {
 };
 
 // ── Users (admin user management) ───────────────────────────────
+/**
+ * Modules (src/utils/modules.ts). The demo company has all four switched on; each person only has the ones
+ * they were given. The front desk demo account has parcels only, so it can't open HR, the contact centre or storage.
+ */
+export const COMPANY_PRODUCTS = ["PARCEL", "HR", "CONTACT_CENTRE", "STORAGE"];
+export const MODULE_GRANTS: Record<string, string[]> = {
+    "0200000002": ["PARCEL", "HR", "CONTACT_CENTRE", "STORAGE"],
+    "0200000003": ["PARCEL"],
+    "0200000004": ["PARCEL", "CONTACT_CENTRE"],
+    "0200000010": ["STORAGE"], "0200000011": ["STORAGE"], "0200000012": ["STORAGE"],
+};
+export const modulesOf = (phoneNumber: string) => MODULE_GRANTS[phoneNumber] ?? ["PARCEL"];
+
 export const USERS = [
     ...Object.entries(DEMO_ACCOUNTS).map(([phoneNumber, a], i) => ({
         userId: `user-${i + 1}`, name: a.name, phoneNumber, email: a.email, role: a.role,

@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { X, LayoutDashboard, TrendingUp, Building2, Users, Package, DollarSignIcon, ScrollTextIcon, Fuel, BarChart2, Settings, Globe, LogOut, CreditCard, Scale, HandCoins, Activity, Map as MapIcon, Wallet, Calculator, Handshake, MessageSquareText, Bike, GraduationCap, Headphones, Warehouse } from "lucide-react";
-import { hasStorage } from "../screens/Storage/storageSections";
+import { canOpen } from "../utils/modules";
 import { CompanyName } from "../components/BrandMark";
 import { API_V2 } from "../config/api";
 import { useStation } from "../contexts/StationContext";
@@ -79,10 +79,9 @@ export const AdminSidebar: React.FC<SidebarProps> = ({ isOpen, onToggle }) => {
     const { userRole, logout, currentUser } = useStation();
     const { branding } = useBranding();
     const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
-    const storageOn = hasStorage(currentUser?.products);
 
     const groups = navGroups
-        .map(g => ({ ...g, items: g.items.filter(item => userRole && item.roles.includes(userRole) && (item.path !== "/storage/dashboard" || storageOn)) }))
+        .map(g => ({ ...g, items: g.items.filter(item => userRole && item.roles.includes(userRole) && canOpen(currentUser, userRole, item.path)) }))
         .filter(g => g.items.length > 0);
     const isSuperAdmin = userRole === "SUPER_ADMIN";
 

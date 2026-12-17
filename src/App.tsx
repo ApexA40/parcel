@@ -36,6 +36,7 @@ const CcHub = lazy(() => import("./screens/Contact/CcHub").then((m) => ({ defaul
 const PeopleHub = lazy(() => import("./screens/People/PeopleHub").then((m) => ({ default: m.PeopleHub })));
 const StorageHub = lazy(() => import("./screens/Storage/StorageHub").then((m) => ({ default: m.StorageHub })));
 const StorageReceipt = lazy(() => import("./screens/Storage/StorageReceipt").then((m) => ({ default: m.StorageReceipt })));
+const NoAccess = lazy(() => import("./screens/NoAccess").then((m) => ({ default: m.NoAccess })));
 const StorageLanding = lazy(() => import("./screens/Storage/StorageLanding").then((m) => ({ default: m.StorageLanding })));
 const MyHR = lazy(() => import("./screens/People/MyHR").then((m) => ({ default: m.MyHR })));
 const FleetHub = lazy(() => import("./screens/Fleet/FleetHub").then((m) => ({ default: m.FleetHub })));
@@ -140,6 +141,7 @@ export const App = (): JSX.Element => {
                               <Route path="/receive" element={<CustomerParcelHub />} />
                               <Route path="/s/:token" element={<StorageReceipt />} />
                               <Route path="/storage-hub" element={<StorageLanding />} />
+                              <Route path="/no-access" element={<NoAccess />} />
 
                               {/* ── Partner Portal ── */}
                               <Route path="/partner/apply" element={<PartnerApply />} />

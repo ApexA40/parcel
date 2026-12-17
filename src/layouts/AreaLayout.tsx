@@ -4,13 +4,15 @@
 import React, { useState } from "react";
 import { RouteSuspense } from "../components/RouteSuspense";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
-import { ArrowLeft, LogOut, X, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, LogOut, X, type LucideIcon } from "lucide-react";
 import { Navbar } from "./Navbar";
 import { UpdateNotificationPopup } from "../components/UpdateNotificationPopup";
 import { CompanyName } from "../components/BrandMark";
 import { useStation } from "../contexts/StationContext";
 import { useBranding } from "../contexts/BrandingContext";
 import { confirmLogout } from "../utils/unsavedGuard";
+import { otherModuleLinks } from "../utils/homePath";
+import type { Module } from "../utils/modules";
 
 export interface AreaSection { key: string; label: string; icon: LucideIcon; group: string }
 
@@ -20,16 +22,16 @@ export const AreaLayout: React.FC<{
     base: string;
     areaName: string;
     sections: AreaSection[];
-    /** Where "back" goes; empty hides the link (e.g. a storage-only organisation has nowhere else to go). */
-    home: string;
-    homeLabel?: string;
+    /** The module this area is. The sidebar links only to the person's other modules (src/utils/modules.ts). */
+    module: Module;
     /** Query parameters kept when moving between sections (e.g. the admin's station filter). */
     keepParams?: string[];
-}> = ({ children, base, areaName, sections, home, homeLabel = "Back to ParcelFlow", keepParams = [] }) => {
+}> = ({ children, base, areaName, sections, module, keepParams = [] }) => {
     const [open, setOpen] = useState(false);
     const location = useLocation();
     const [params] = useSearchParams();
-    const { logout } = useStation();
+    const { logout, userRole, currentUser } = useStation();
+    const others = otherModuleLinks(module, userRole, currentUser);
     const { branding } = useBranding();
     const kept = new URLSearchParams();
     keepParams.forEach((k) => { const v = params.get(k); if (v) kept.set(k, v); });
@@ -74,9 +76,11 @@ export const AreaLayout: React.FC<{
                     })}
                 </nav>
                 <div className="space-y-2 border-t border-gray-200 p-3 dark:border-gray-800">
-                    {home && <Link to={home} className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-100 dark:text-gray-300">
-                        <span className="rounded-lg bg-gray-100 p-1.5 dark:bg-gray-800"><ArrowLeft size={18} /></span>{homeLabel}
-                    </Link>}
+                    {others.map((o) => (
+                        <Link key={o.path} to={o.path} className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-100 dark:text-gray-300">
+                            <span className="rounded-lg bg-gray-100 p-1.5 dark:bg-gray-800"><ArrowLeftRight size={18} /></span>{o.label}
+                        </Link>
+                    ))}
                     <button onClick={() => { if (window.confirm("Log out?") && confirmLogout()) { logout(); window.location.href = "/login"; } }}
                         className="flex w-full items-center gap-3 rounded-lg bg-red-50 px-3 py-2.5 text-sm font-semibold text-red-600 hover:bg-red-100">
                         <span className="rounded-lg bg-red-100 p-1.5"><LogOut size={18} /></span>Logout

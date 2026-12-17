@@ -7,6 +7,7 @@ import {
     ADDRESSES, ASSIGNMENTS, OFFICES, DEMO_ACCOUNTS, DRIVER_ASSIGNMENTS, FUEL_REQUESTS, HOME_OFFICE,
     INCOMING_TRANSFERS, OUTGOING_TRANSFERS, PARCELS, RIDERS, SHELVES, USERS, USER_ACTIONS,
     locationsWithOffices, serializeAssignment, serializeParcel, only, USER_FIELDS, riderLocationNow, riderTrackPoints, MockParcel,
+    COMPANY_PRODUCTS, MODULE_GRANTS, modulesOf,
 } from "./mockData";
 import API_BASE_URL from "../config/api";
 import { registerDriverPayments, driverCashOn } from "./driverPaymentsMock";
@@ -149,15 +150,15 @@ on("post", /^\/api-user\/login$/, ({ body }) => {
     const [phoneNumber, acct] = DEMO_ACCOUNTS[phone] ? [phone, DEMO_ACCOUNTS[phone]] : byEmail ?? ["0200000002", DEMO_ACCOUNTS["0200000002"]];
     const user = USERS.find((u) => u.phoneNumber === phoneNumber);
     const userId = acct.role === "RIDER" ? "rider-1" : user?.userId ?? "user-2";
-    // UserLoginResponse. products: what the company uses (ParcelFlow, Storage Hub or both).
+    // UserLoginResponse. products: the modules the company has; modules: the ones this person was given (src/utils/modules.ts).
     if (acct.storageOnly) return {
         userId: { "0200000010": "st-ama", "0200000011": "st-yaw", "0200000012": "st-efua" }[phoneNumber] ?? "st-yaw",
         token: `mock-token-${acct.tokenRole ?? acct.role.toLowerCase()}`, phoneNumber, name: acct.name, role: acct.role,
-        companyId: "org-campus", companyName: "Campus Store Ltd", products: ["STORAGE"], office: null,
+        companyId: "org-campus", companyName: "Campus Store Ltd", products: ["STORAGE"], modules: modulesOf(phoneNumber), office: null,
     };
     return {
         userId, token: `mock-token-${acct.role.toLowerCase()}`, phoneNumber, name: acct.name, role: acct.role,
-        companyId: "company-demo", companyName: "M&M Demo", products: ["PARCEL", "STORAGE"],
+        companyId: "company-demo", companyName: "M&M Demo", products: COMPANY_PRODUCTS, modules: modulesOf(phoneNumber),
         office: {
             id: HOME_OFFICE.id, name: HOME_OFFICE.name, companyId: "company-demo", code: HOME_OFFICE.code,
             address: HOME_OFFICE.address, phoneNumber: HOME_OFFICE.phoneNumber, location: HOME_OFFICE.location,
@@ -558,7 +559,32 @@ on("put", /^\/api-frontdesk\/office\/pickup-charge$/, ({ body }) => applyStation
 on("get", /^\/api-admin\/parcels$/, ({ params }) => parcelPage(filterParcels(params, false), params));
 on("get", /^\/api-admin\/users$/, ({ params }) => {
     const office = params.get("officeId");
-    return page(USERS.filter((u) => !office || u.officeId === office).map((u) => only(u, USER_FIELDS)), params);
+    return page(USERS.filter((u) => !office || u.officeId === office).map((u) => ({ ...only(u, USER_FIELDS), modules: modulesOf(u.phoneNumber) })), params);
+});
+// Add a user (POST /api-admin/register). modules: what this person may open; default parcels only.
+on("post", /^\/api-admin\/register$/, ({ body }) => {
+    const phoneNumber = String(body?.phoneNumber ?? "").replace(/\D/g, "").replace(/^233/, "0");
+    if (!body?.name || phoneNumber.length !== 10) { const e: any = { status: 400, message: "Validation failed" }; e.data = { phoneNumber: "Enter a valid phone number" }; throw e; }
+    if (USERS.some((u) => u.phoneNumber === phoneNumber)) throw { status: 409, message: "A user with this phone number already exists." };
+    const mods: string[] = Array.isArray(body.modules) && body.modules.length ? body.modules : ["PARCEL"];
+    if (mods.some((m) => !COMPANY_PRODUCTS.includes(m))) throw { status: 400, message: "Your company doesn't have that module." };
+    const now = Date.now();
+    const officeId = String(body.officeId ?? body.officeIds?.[0] ?? HOME_OFFICE.id);
+    const u = { userId: `user-n${USERS.length}`, name: String(body.name), phoneNumber, email: String(body.email ?? ""), role: String(body.role ?? "FRONTDESK"),
+        status: "ACTIVE", officeId, officeIds: [officeId], companyId: "company-demo", availability: true, createdAt: now, updatedAt: now };
+    USERS.push(u);
+    MODULE_GRANTS[phoneNumber] = mods;
+    return { ...only(u, USER_FIELDS), modules: mods };
+});
+// Give a person modules. Only modules the company has; at least one.
+on("put", /^\/api-admin\/users\/([^/]+)\/modules$/, ({ match, body }) => {
+    const u = USERS.find((x) => x.userId === match[1]);
+    if (!u) throw { status: 404, message: "User not found." };
+    const mods: string[] = Array.isArray(body?.modules) ? body.modules : [];
+    if (!mods.length) { const e: any = { status: 400, message: "Validation failed" }; e.data = { modules: "Give at least one module." }; throw e; }
+    if (mods.some((m) => !COMPANY_PRODUCTS.includes(m))) throw { status: 400, message: "Your company doesn't have that module." };
+    MODULE_GRANTS[u.phoneNumber] = [...new Set(mods)];
+    return { ...only(u, USER_FIELDS), modules: MODULE_GRANTS[u.phoneNumber] };
 });
 on("get", /^\/api-admin\/user-actions$/, ({ params }) => page(USER_ACTIONS, params));
 on("get", /^\/api-admin\/reconciliations\/by-date$/, ({ params }) => reconciledOn(params));
