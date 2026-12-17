@@ -262,7 +262,7 @@ export const evaluateReadiness = (row: RiderReadinessRow, now: number, settings:
     const blockers: string[] = [];
     const warnings: string[] = [];
     if (!row.vehicleId) blockers.push("No vehicle checked out");
-    else if (row.vehicleStatus && !DISPATCHABLE.includes(row.vehicleStatus)) blockers.push(`Vehicle ${row.assetId ?? ""} is ${VEHICLE_STATUS_LABEL[row.vehicleStatus].toLowerCase()}`.replace("  ", " "));
+    else if (row.vehicleStatus && !DISPATCHABLE.includes(row.vehicleStatus)) blockers.push(`Vehicle ${row.assetId ?? ""} is ${(VEHICLE_STATUS_LABEL[row.vehicleStatus] ?? String(row.vehicleStatus)).toLowerCase()}`.replace("  ", " "));
     const insp = row.inspection;
     if (!insp) blockers.push("No inspection today");
     else if (insp.disposition === "DO_NOT_DISPATCH") blockers.push("Inspection: do not dispatch");
@@ -274,7 +274,7 @@ export const evaluateReadiness = (row: RiderReadinessRow, now: number, settings:
     if (lic === "MISSING") blockers.push("No driving licence on file");
     else if (lic === "EXPIRED") blockers.push("Driving licence expired");
     else if (lic === "EXPIRING") warnings.push(`Licence expires in ${daysLeft(row.licence!.expiresOn!, now)} days`);
-    if (row.vehicleDocsBlocking?.length) blockers.push(`Vehicle documents: ${row.vehicleDocsBlocking.map((d) => DOC_LABEL[d].toLowerCase()).join(", ")} expired or missing`);
+    if (row.vehicleDocsBlocking?.length) blockers.push(`Vehicle documents: ${row.vehicleDocsBlocking.map((d) => (DOC_LABEL[d] ?? String(d)).toLowerCase()).join(", ")} expired or missing`);
     return { ready: blockers.length === 0, blockers, warnings };
 };
 

@@ -316,42 +316,6 @@ export const OutgoingParcels = (): JSX.Element => {
     <div className="w-full">
       <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
 
-        {/* Stats */}
-        <div className="grid gap-4 grid-cols-2 md:grid-cols-4">
-          <Card className="border border-[#d1d1d1] bg-white">
-            <CardContent className="p-4">
-              <div className="flex items-center gap-3">
-                <div className="rounded-lg bg-blue-100 p-2.5"><PackageIcon className="h-5 w-5 text-blue-600" /></div>
-                <div><p className="text-xs text-[#5d5d5d]">Total Outgoing</p><p className="text-xl font-bold text-neutral-800">{parcels.length}</p></div>
-              </div>
-            </CardContent>
-          </Card>
-          <Card className="border border-[#d1d1d1] bg-white">
-            <CardContent className="p-4">
-              <div className="flex items-center gap-3">
-                <div className="rounded-lg bg-green-100 p-2.5"><TruckIcon className="h-5 w-5 text-green-600" /></div>
-                <div><p className="text-xs text-[#5d5d5d]">In Transit</p><p className="text-xl font-bold text-neutral-800">{parcels.filter(p => !p.hasArrivedAtOffice).length}</p></div>
-              </div>
-            </CardContent>
-          </Card>
-          <Card className="border border-[#d1d1d1] bg-white">
-            <CardContent className="p-4">
-              <div className="flex items-center gap-3">
-                <div className="rounded-lg bg-orange-100 p-2.5"><PackageIcon className="h-5 w-5 text-orange-600" /></div>
-                <div><p className="text-xs text-[#5d5d5d]">Arrived</p><p className="text-xl font-bold text-neutral-800">{parcels.filter(p => p.hasArrivedAtOffice).length}</p></div>
-              </div>
-            </CardContent>
-          </Card>
-          <Card className="border border-[#d1d1d1] bg-white">
-            <CardContent className="p-4">
-              <div className="flex items-center gap-3">
-                <div className="rounded-lg bg-purple-100 p-2.5"><UserIcon className="h-5 w-5 text-purple-600" /></div>
-                <div><p className="text-xs text-[#5d5d5d]">POD Parcels</p><p className="text-xl font-bold text-neutral-800">{parcels.filter(p => (p.ItemCost || 0) > 0).length}</p></div>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-
         {/* Table Card */}
         <Card className="border border-[#d1d1d1] bg-white rounded-2xl shadow-sm overflow-hidden">
           {/* Card Header */}

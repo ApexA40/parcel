@@ -2,7 +2,9 @@ import React, { createContext, useContext, useState } from "react";
 import authService from "../services/authService";
 
 /** STORAGE = staff of a storage-only organisation (Storage Hub; their storage roles come from GET /api-storage/me). */
-export type UserRole = "SUPER_ADMIN" | "ADMIN" | "MANAGER" | "FRONTDESK" | "RIDER" | "CALLER" | "VENDOR" | "STORAGE";
+export type UserRole = "SUPER_ADMIN" | "ADMIN" | "MANAGER" | "FRONTDESK" | "RIDER" | "CALLER" | "VENDOR" | "STORAGE"
+    // Ticketing Hub staff (src/utils/ticketingRules.ts)
+    | "STATION_MASTER" | "TICKET_OFFICER" | "BOARDING_OFFICER" | "TRANSPORT_DRIVER" | "FINANCE_OFFICER" | "AUDITOR";
 
 interface Station {
     id: string;
@@ -29,6 +31,8 @@ interface User {
     name: string;
     email: string;
     role: UserRole;
+    /** Extra roles for people who hold more than one (Ticketing Hub). Older logins don't send it. */
+    roles?: string[];
     stationId?: string; // Optional for admin users
     office?: Office; // Office information from login
     /** What the company uses: "PARCEL", "STORAGE" or both. Missing on older logins. */
@@ -56,7 +60,8 @@ const StationContext = createContext<StationContextType | undefined>(undefined);
 // Helper to normalize role
 export const normalizeRole = (role: string): UserRole => {
     const roleUpper = role?.toUpperCase().trim();
-    const validRoles: UserRole[] = ["SUPER_ADMIN", "ADMIN", "MANAGER", "FRONTDESK", "RIDER", "CALLER", "VENDOR", "STORAGE"];
+    const validRoles: UserRole[] = ["SUPER_ADMIN", "ADMIN", "MANAGER", "FRONTDESK", "RIDER", "CALLER", "VENDOR", "STORAGE",
+        "STATION_MASTER", "TICKET_OFFICER", "BOARDING_OFFICER", "TRANSPORT_DRIVER", "FINANCE_OFFICER", "AUDITOR"];
 
     // Map old role names to new ones for backward compatibility
     const roleMapping: Record<string, UserRole> = {

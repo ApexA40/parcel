@@ -11,7 +11,8 @@ import type {
     AgentStatus, Article, CcKpis, CcSettings, CcTask, DispositionCode, DispositionField, Interaction, MessageTemplate, Priority, QaReview,
     ResolutionCode, Ticket, TicketCategory, TicketPriority, TicketStatus, Channel, TaskKind,
 } from "../utils/ccRules";
-import type { AgentDevice, Call, CallDirection, CallStats, CallStatus } from "../utils/ccCalls";
+import type { AgentDevice, Call, CallDirection, CallStats, CallStatus, PhoneLine } from "../utils/ccCalls";
+export type { PhoneLine } from "../utils/ccCalls";
 
 export type { Result };
 
@@ -121,7 +122,14 @@ export interface AgentMe extends AgentRow {
     statusNote?: string | null;
 }
 
-export interface TelephonyToken { provider: string; token: string; identity: string; expiresAt: number }
+export interface TelephonyToken {
+    provider: string;
+    token: string;
+    identity: string;
+    expiresAt: number;
+    /** Optional STUN/TURN servers for the browser kit, when the provider gives them. */
+    iceServers?: { urls: string | string[]; username?: string; credential?: string }[];
+}
 
 export interface LiveCalls {
     at: number;
@@ -130,8 +138,6 @@ export interface LiveCalls {
     queues: { officeId: string; officeName: string; waiting: number; longestWaitSeconds: number }[];
 }
 
-/** A company's phone number. officeId is null for the company's main line, set for a station line (telephony spec 1.1). */
-export interface PhoneLine { id: string; officeId: string | null; officeName?: string; number: string; label: string; provider?: string; inboundEnabled: boolean; hours?: Record<string, { start: string; end: string } | null>; closedMessage?: string; menuEnabled?: boolean }
 
 export interface AttemptResult {
     task: CcTask;
@@ -236,7 +242,9 @@ class ContactService {
     liveCalls = (p: { officeId?: string } = {}) => this.call<LiveCalls>("get", "/calls/live", undefined, p);
     callStats = (p: { officeId?: string; from: number; to: number }) => this.call<CallStats>("get", "/calls/stats", undefined, p);
     phoneLines = () => this.call<PhoneLine[]>("get", "/phone-lines");
+    addPhoneLine = (l: Omit<PhoneLine, "id">) => this.call<PhoneLine>("post", "/phone-lines", l);
     savePhoneLine = (l: PhoneLine) => this.call<PhoneLine>("put", `/phone-lines/${l.id}`, l);
+    removePhoneLine = (id: string) => this.call<{ ok: true }>("delete", `/phone-lines/${id}`);
     /**
      * A recording or voicemail as audio, fetched with the Bearer token. Play it from URL.createObjectURL(blob):
      * never put the token in a URL.

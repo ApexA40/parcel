@@ -5,8 +5,7 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { useToast } from "./ui/toast";
 import frontdeskService from "../services/frontdeskService";
-import { useStation } from "../contexts/StationContext";
-import { useLocation as useLocations } from "../contexts/LocationContext";
+import { useMyStation } from "../hooks/useMyStation";
 import { formatCurrency, normalizePhoneNumber, validatePhoneNumber } from "../utils/dataHelpers";
 import {
     COUNTER_VARIANCE_REASONS, buildCounterPayment, counterCharges, initialPickupFee, parseReceived, sumCharges,
@@ -50,14 +49,7 @@ export const CounterPickupModal = ({ parcel, onClose, onDone }: Props) => {
     const [saving, setSaving] = useState(false);
 
     // Pickup fee: the parcel's own, or the station's pickup charge when it's switched on (Branch Settings → Charges).
-    const { userOfficeId } = useStation();
-    const { stations, refreshLocations } = useLocations();
-    useEffect(() => {
-        if (stations.length === 0) refreshLocations();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
-    const parcelOffice = typeof parcel.officeId === "string" ? parcel.officeId : parcel.officeId?.id;
-    const station = stations.find((s) => s.id === (parcelOffice || userOfficeId));
+    const { station } = useMyStation();
     const feeStart = initialPickupFee(parcel, station);
     const [feeInput, setFeeInput] = useState<string | null>(null); // null until staff edit it
     const feeText = feeInput ?? (feeStart ? String(feeStart.fee) : "");

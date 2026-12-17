@@ -1,9 +1,11 @@
 /**
  * The provider's browser calling kit, behind one small interface (frontend ticket C1). The rest of the app uses
- * only ready(), connect(callId), accept(), reject(), hangup(), mute(on), sendDigits(d) and the events.
+ * only ready(), connect(callId), accept(), reject(), hangup(), mute(on), hold(on), sendDigits(d) and the events.
  *
  * Ground rules: the app never talks to the provider's API and never holds provider keys. It gets a short-lived
  * token from POST /telephony/token and passes the kit only a callId, never a phone number.
+ *
+ * hold(on) is for providers whose kit holds the call in the browser (Africa's Talking); the server is told too.
  *
  * Each provider's kit is loaded with import() only when an agent in /cc takes calls in the browser, so it
  * never lands in the main bundle.
@@ -25,13 +27,15 @@ export interface SoftphoneAdapter {
     reject(callId: string): void;
     hangup(): void;
     mute(on: boolean): void;
+    hold(on: boolean): void;
     sendDigits(d: string): void;
     destroy(): void;
 }
 
-/** One entry per provider. Add the real kits here once the provider is chosen (telephony spec T0). */
+/** One entry per provider, keyed by the token's `provider`. */
 const ADAPTERS: Record<string, () => Promise<SoftphoneAdapter>> = {
     sample: async () => (await import("./softphone/sample")).createSampleAdapter(),
+    africastalking: async () => (await import("./softphone/africastalking")).createAfricasTalkingAdapter(),
 };
 
 export class SoftphoneError extends Error {
@@ -46,6 +50,7 @@ export interface Softphone {
     reject(callId: string): void;
     hangup(): void;
     mute(on: boolean): void;
+    hold(on: boolean): void;
     sendDigits(d: string): void;
     on(fn: (e: SoftphoneEvent) => void): () => void;
     destroy(): void;
@@ -97,6 +102,7 @@ export const createSoftphone = (getToken: () => ReturnType<typeof contactService
         reject: (callId) => adapter?.reject(callId),
         hangup: () => adapter?.hangup(),
         mute: (on) => adapter?.mute(on),
+        hold: (on) => adapter?.hold(on),
         sendDigits: (d) => adapter?.sendDigits(d),
         on: (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
         destroy: () => { destroyed = true; if (refresh) clearTimeout(refresh); adapter?.destroy(); adapter = null; listeners.clear(); },

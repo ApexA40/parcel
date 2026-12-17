@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { BrandMark } from "../../components/BrandMark";
 import {
@@ -38,6 +38,11 @@ export const Login = (): JSX.Element => {
   // In the Android rider app, the sign-in screen is the app's own (no website marketing or sign-up link).
   const native = isNativeApp();
 
+
+  // The redirect timer started after sign-in. Cleared when this page closes: by then the effect below has
+  // already moved the user on, and a second, late redirect would undo any page they opened in the meantime.
+  const redirectTimer = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(redirectTimer.current), []);
 
   // Redirect if already authenticated
   useEffect(() => {
@@ -141,6 +146,7 @@ export const Login = (): JSX.Element => {
           name: userData.name,
           email: userData.email,
           role: normalizedRole as any,
+          roles: userData.roles ?? [],
           stationId: userData.stationId,
           office: userData.office,
           products: userData.products,
@@ -162,7 +168,7 @@ export const Login = (): JSX.Element => {
           localStorage.setItem("rememberedPhone", phoneNumber);
         }
 
-        setTimeout(() => {
+        redirectTimer.current = setTimeout(() => {
           navigate(homePathFor(normalizedRole, userData, CC_LIVE), { replace: true });
         }, 500);
       }

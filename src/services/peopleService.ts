@@ -9,7 +9,7 @@ import axios, { AxiosInstance } from "axios";
 import authService from "./authService";
 import { API_ENDPOINTS } from "../config/api";
 import type { Result } from "./fleetService";
-import { datesToMillis, employeeIdsIn, normalizeCriticalRole, normalizeExit, normalizeMovement, normalizeSession, type NameLookup } from "./peopleNormalize";
+import { datesToMillis, employeeIdsIn, normalizeCriticalRole, normalizeOverview, normalizeExit, normalizeMovement, normalizeSession, type NameLookup } from "./peopleNormalize";
 import type {
     Accountability, AttendanceReport, EndAssessment, KpiPlan, PayAdjustment, PayAdjustmentKind, TrainingNeed, PipOutcome, RetaliationWatch, AttendanceRow, AttendanceStatus, CaseKind, CaseNote, CaseStatus, ClearanceKey, DisciplinaryOutcome, EmployeeStatus, EmploymentType,
     FileDoc, FileDocType, GrievanceCategory, HrCase, LeaveRequest, LeaveType, MovementKind, MovementStatus, PeopleSettings, PipCheckpoint, Probation,
@@ -355,7 +355,10 @@ class PeopleService {
     saveSettings = (s: PeopleSettings) => this.call<PeopleSettings>("put", "/settings", s);
 
     // Overview
-    overview = (p: { officeId?: string } = {}) => this.call<PeopleOverview>("get", "/overview", undefined, p);
+    overview = async (p: { officeId?: string } = {}): Promise<Result<PeopleOverview>> => {
+        const r = await this.call<unknown>("get", "/overview", undefined, p);
+        return r.success ? { success: true, data: normalizeOverview(r.data) } : r;
+    };
 
     // Employees and personnel files (HR-007, 008, 009)
     listEmployees = async (p: { officeId?: string; status?: string; role?: string; q?: string; includeSeparated?: boolean } = {}) => {

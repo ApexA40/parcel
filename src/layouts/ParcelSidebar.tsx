@@ -1,7 +1,8 @@
 import React, { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { X, InboxIcon, SearchIcon, Layers, Edit, LogOut, CarIcon, ArrowDownToLine, ArrowUpFromLine, Settings, HelpCircle, Building2, Wallet, MessageSquareText, UserRound } from "lucide-react";
+import { X, InboxIcon, SearchIcon, Layers, Edit, LogOut, CarIcon, ArrowDownToLine, ArrowUpFromLine, Settings, HelpCircle, Building2, Wallet, MessageSquareText, UserRound, Users, Bus } from "lucide-react";
 import { canOpen } from "../utils/modules";
+import { TICKETING_LIVE } from "../utils/ticketingRules";
 import { CompanyName } from "../components/BrandMark";
 import { useStation } from "../contexts/StationContext";
 import { API_V2 } from "../config/api";
@@ -19,11 +20,14 @@ const navItems = [
     { label: "Outgoing Parcels", path: "/parcel/outgoing", icon: ArrowUpFromLine, roles: ["FRONTDESK", "MANAGER"] },
     { label: API_V2 ? "Driver Payments" : "Driver Tracker", path: "/parcel/driver-tracker", icon: CarIcon, roles: ["FRONTDESK", "MANAGER"] },
     { label: "Shelf", path: "/parcel/shelf", icon: Layers, roles: ["FRONTDESK", "MANAGER"] },
+    // Parcels on bus company trips (Ticketing Hub phase 8). Hidden until the ticketing backend is live.
+    ...(TICKETING_LIVE ? [{ label: "Bus Cargo", path: "/parcel/bus-cargo", icon: Bus, roles: ["FRONTDESK", "MANAGER"] }] : []),
     { label: "Edit Parcels",  path: "/parcel/edit",         icon: Edit,        roles: ["MANAGER"] },
     { label: "Counter Cash-up", path: "/parcel/cash-up", icon: Wallet, roles: ["MANAGER"] },
     { label: "Branch Settings", path: "/parcel/branch-settings", icon: Building2, roles: ["MANAGER"] },
     { label: "Send SMS",      path: "/parcel/sms",          icon: MessageSquareText, roles: ["MANAGER"] },
-    { label: "My HR",         path: "/parcel/my-hr",        icon: UserRound,   roles: ["FRONTDESK", "MANAGER"] },
+    // { label: "HR Dashboard",  path: "/hr/dashboard",        icon: Users,       roles: ["MANAGER"] },
+    // { label: "My HR",         path: "/parcel/my-hr",        icon: UserRound,   roles: ["FRONTDESK", "MANAGER"] },
     { label: "Settings",      path: "/parcel/settings",     icon: Settings,    roles: ["FRONTDESK", "MANAGER"] },
     { label: "Help",          path: "/parcel/help",         icon: HelpCircle,  roles: ["FRONTDESK", "MANAGER"] },
 ];

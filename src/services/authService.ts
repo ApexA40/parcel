@@ -14,6 +14,8 @@ interface AuthResponse {
     name: string;
     phoneNumber: string;
     role: string;
+    /** Extra roles for people who hold more than one (Ticketing Hub). Not sent by older backends. */
+    roles?: string[];
     token: string;
     userId: string;
     stationId?: string;
@@ -138,6 +140,7 @@ class AuthService {
                     email: userData.email || email,
                     phoneNumber: userData.phoneNumber,
                     role: userData.role,
+                    roles: userData.roles ?? [],
                     stationId: userData.stationId,
                     office: userData.office, // Store full office object
                     products: userData.products,
@@ -155,6 +158,7 @@ class AuthService {
                             email: userData.email || email,
                             phoneNumber: userData.phoneNumber,
                             role: userData.role,
+                            roles: userData.roles ?? [],
                             stationId: userData.stationId,
                             office: userData.office,
                             products: userData.products,
@@ -187,13 +191,9 @@ class AuthService {
                 password,
             });
 
-            console.log("Phone login response:", response.data);
-
             if (response.data) {
                 const userData = response.data;
                 this.setToken(userData.token);
-                console.log("Stored token:", userData.token);
-                console.log("User data from API:", userData);
                 // Store user data in the expected format, including office information
                 this.setUser({
                     id: userData.userId,
@@ -201,13 +201,12 @@ class AuthService {
                     email: userData.email || '',
                     phoneNumber: userData.phoneNumber,
                     role: userData.role,
+                    roles: userData.roles ?? [],
                     stationId: userData.stationId,
                     office: userData.office, // Store full office object
                     products: userData.products,
                     modules: userData.modules,
                 });
-
-                console.log("Stored user data:", this.getUser());
 
                 return {
                     success: true,
@@ -220,6 +219,7 @@ class AuthService {
                             email: userData.email || '',
                             phoneNumber: userData.phoneNumber,
                             role: userData.role,
+                            roles: userData.roles ?? [],
                             stationId: userData.stationId,
                             office: userData.office,
                             products: userData.products,

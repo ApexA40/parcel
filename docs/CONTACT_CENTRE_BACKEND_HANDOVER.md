@@ -52,20 +52,20 @@ Plus the jobs in section 5 of the main spec (queue work from failed deliveries, 
 
 ### Stage 2: calls through the phone provider
 
-Only after the client has chosen a provider (telephony spec, section 2). The app works without this stage: agents call from their own phones and record the outcome, as today.
+The provider is **Africa's Talking** (telephony spec, section 2). Section 8.4 of that spec maps each step onto its call instructions. The app works without this stage: agents call from their own phones and record the outcome, as today.
 
 | Area | Endpoints the app calls |
 |---|---|
 | Agent | `GET /agents/me` (with the call fields below), `PUT /agents/me/device`, `POST /telephony/token` |
 | Calls | `POST /calls/outbound`, `POST /calls/{id}/hangup`, `/hold`, `/decline`, `/recording`, `/digits` |
 | Call records | `GET /calls`, `GET /calls/{id}`, `GET /calls/{id}/recording`, `GET /calls/{id}/voicemail`, `GET /calls/live`, `GET /calls/stats` |
-| Phone lines | `GET /phone-lines`, `PUT /phone-lines/{id}` |
+| Station numbers | `GET /phone-lines`, `POST /phone-lines`, `PUT /phone-lines/{id}`, `DELETE /phone-lines/{id}` (HQ only) |
 | Live events | WebSocket `/ws/contact` (section 3.3 below) |
 | Existing endpoints | `callId` on `/tasks/{id}/attempt`, `/interactions/inbound` and `/tickets/{id}/notes` |
 
 The provider's notification endpoints (`/api-call-center/telephony/hooks/...`) are server-to-server; the app never calls them.
 
-The browser calling kit is the one part we still have to write: it depends on the provider. Tell us which provider, and send us a test account's kit token from `/telephony/token`. We'll add it next to the sample kit in [src/services/softphone/](../src/services/softphone/).
+The Africa's Talking browser kit is already in the app ([src/services/softphone/africastalking.ts](../src/services/softphone/africastalking.ts)). It starts when `/telephony/token` returns `provider: "africastalking"`. Once the test server issues real tokens, we'll make a test call together.
 
 ---
 
@@ -172,36 +172,25 @@ These are the sample backend's messages. Use the same status codes; the wording 
 | 409 | Telephony is off; agent already on a call; outcome still owed; task finished; task claimed by someone else or not claimed; outside calling hours; daily budget used up. |
 | 403 | An agent sends `{ phone }` (only supervisors may); ticket or call from another station. |
 | 400 | No `taskId`, `ticketId` or `phone`; `useAltPhone` without an alternative number; a number outside Ghana while `allowInternational` is off. |
+| 409 | Also: there is no number for outgoing calls (no station number and no company main number). |
 
-### 3.10 Phone numbers belong to the company, not the station
+### 3.10 Phone numbers: the company's main number, plus optional station numbers
 
-Changed after this note was first written; the telephony spec, section 1.1, has the details.
-- **One provider account, held by the platform**, and **one main number per company** (tenant). All its stations use it as caller ID, and customers call it back.
-- **Incoming calls find their station from the caller**: their open ticket, else their latest parcel that isn't finished, else any of the company's agents.
-- **`PhoneLine`** gains `tenantId`, and `officeId` is empty for the main line. Company admins only edit hours, messages and the menu; the platform's super admin assigns numbers (`/api-superadmin/phone-lines`).
+Changed after this note was first written; the telephony spec, sections 1.1 and 8.2, has the details.
+- **One provider account, held by the platform**, and **one main number per company** (tenant): a `PhoneLine` with an empty `officeId`. Every station uses it as caller ID, and customers call it back.
+- **A station may also have numbers of its own** (`officeId` set), as a paid extra. Customers can ring them, and the station's own main number replaces the company's as its caller ID.
+- **New fields:** `outboundEnabled` (can be the caller ID) and `isDefault` (main number for outgoing calls: one for the company, at most one per station). `PhoneLine` also gains `tenantId`.
+- **Who manages numbers:** HQ adds, edits and removes them on the rules page (`GET`, `POST`, `PUT`, `DELETE /phone-lines`). The platform's super admin can also assign numbers bought on the platform's account (`/api-superadmin/phone-lines`).
+- **Which number a customer sees** (`pickOutboundLine`): when calling back a caller, the number they rang; otherwise the station's own main number; otherwise the company's main number.
+- **Incoming calls find their station** from the station number rung, else from the caller: their open ticket, else their latest parcel that isn't finished, else any of the company's agents.
+- **`Call.lineLabel`** is new: the number's name. The agent sees it on incoming calls ("Kumasi Adum: Customer service"), and the call panel says "The customer rang 055 … (Customer service)" or "The customer sees 030 … (Main line)".
 - **Billing:** a monthly usage report per company (`/api-superadmin/telephony/usage`), and spend caps per company and for the whole platform.
-- **Station lines** are a later, paid extra.
 
----
+### 3.11 How the Africa's Talking kit is used
 
-## 4. Questions for the client, not for you
+- **One rule:** the kit always dials our `callId`, for outgoing calls and to answer an offered incoming call. Your voice callback gets it as `clientDialedNumber`, and answers with `<Dial>` (outgoing) or `<Dequeue>` (incoming).
+- **Incoming callers** each wait in a queue of their own, named after the call (`<Enqueue name="{callId}">`). Offers, declines and time-outs stay in our backend, as before.
+- **Hold** happens in the browser kit, so `POST /calls/{id}/hold` only records it.
+- **Recording** can't stop part-way with Africa's Talking. When the customer opts out, never store that call's recording.
 
-These are business decisions. We'll get answers from M&M and pass them on.
-
-1. **Provider:** Africa's Talking or Twilio (telephony spec, section 2).
-2. **Recording:** legal advice under Act 843 before `recordingEnabled` is switched on.
-3. **Daily spend cap** for calls.
-4. **Service level target:** for example, 80 % of incoming calls answered within 20 seconds.
-5. **Station scope:**
-   - should agents see every station's queue, or only their own?
-   - should incoming calls go to any free agent (`inboundAnyStation`)?
-6. **Outcome list:** the call-centre operations note (`FR-Call-Center-Operations.md`) has its own list of remarks. The contact centre uses the outcomes in `DISPOSITIONS`. We'd like M&M to confirm the new list replaces the old one.
-
----
-
-## 5. How we'll wire it together
-
-1. As each stage reaches the **test server** (`backend-test`), tell us which endpoints are ready.
-2. We point the app at the test server, switch on `VITE_CONTACT_CENTRE` there, and go through the flows in the frontend ticket, writing back what doesn't match (like the HR review).
-3. Telephony is tested only with the provider's test account and our own phones, never with the live account or real customers.
-4. Nothing is tested against the live server. When we look at live data locally, the app blocks every request that would change anything (`VITE_READ_ONLY`).
+Telephony spec 8.4 has the details, and the points to confirm on the test account.

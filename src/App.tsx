@@ -4,6 +4,8 @@ import { HrLayout } from "./layouts/HrLayout";
 import { CcLayout } from "./layouts/CcLayout";
 import { StorageLayout } from "./layouts/StorageLayout";
 import { STORAGE_PLATFORM_ROLES } from "./screens/Storage/storageSections";
+import { TicketingLayout } from "./layouts/TicketingLayout";
+import { TICKETING_HUB_ROLES, TICKETING_LIVE } from "./utils/ticketingRules";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 
 import { isNativeApp } from "./native/platform";
@@ -32,6 +34,9 @@ import { Landing } from "./screens/Landing/Landing";
 import { API_V2 } from "./config/api";
 
 // Every screen except the landing and login pages loads on demand, so the first download stays small.
+const PublicBooking = lazy(() => import("./screens/Book/PublicBooking").then((m) => ({ default: m.PublicBooking })));
+const BusCargo = lazy(() => import("./screens/BusCargo/BusCargo").then((m) => ({ default: m.BusCargo })));
+const TicketingHub = lazy(() => import("./screens/Ticketing/TicketingHub").then((m) => ({ default: m.TicketingHub })));
 const CcHub = lazy(() => import("./screens/Contact/CcHub").then((m) => ({ default: m.CcHub })));
 const PeopleHub = lazy(() => import("./screens/People/PeopleHub").then((m) => ({ default: m.PeopleHub })));
 const StorageHub = lazy(() => import("./screens/Storage/StorageHub").then((m) => ({ default: m.StorageHub })));
@@ -142,6 +147,9 @@ export const App = (): JSX.Element => {
                               <Route path="/s/:token" element={<StorageReceipt />} />
                               <Route path="/storage-hub" element={<StorageLanding />} />
                               <Route path="/no-access" element={<NoAccess />} />
+                              {/* Public bus booking (Ticketing Hub phase 8). No sign-in. */}
+                              <Route path="/book" element={<PublicBooking />} />
+                              <Route path="/book/manage" element={<PublicBooking />} />
 
                               {/* ── Partner Portal ── */}
                               <Route path="/partner/apply" element={<PartnerApply />} />
@@ -170,6 +178,7 @@ export const App = (): JSX.Element => {
                               <Route path="/parcel/preferences" element={<Navigate to="/parcel/settings" replace />} />
                               <Route path="/parcel/cash-up" element={<ProtectedRoute allowedRoles={["MANAGER"]}><ParcelLayout><CounterCashUp /></ParcelLayout></ProtectedRoute>} />
                               <Route path="/parcel/branch-settings" element={<ProtectedRoute allowedRoles={["MANAGER"]}><ParcelLayout><BranchSettings /></ParcelLayout></ProtectedRoute>} />
+                              <Route path="/parcel/bus-cargo" element={<ProtectedRoute allowedRoles={PARCEL_ROLES}><ParcelLayout><BusCargo /></ParcelLayout></ProtectedRoute>} />
                               <Route path="/parcel/help" element={<ProtectedRoute allowedRoles={PARCEL_ROLES}><ParcelLayout><Help /></ParcelLayout></ProtectedRoute>} />
 
                               {/* Parcel flow sub-pages (layout-less, keep MainLayout for now) */}
@@ -215,6 +224,17 @@ export const App = (): JSX.Element => {
                               <Route path="/delivery/cash-up" element={<ProtectedRoute allowedRoles={["MANAGER"]}><DeliveryLayout><CounterCashUp /></DeliveryLayout></ProtectedRoute>} />
                               <Route path="/delivery/branch-settings" element={<ProtectedRoute allowedRoles={["MANAGER"]}><DeliveryLayout><BranchSettings /></DeliveryLayout></ProtectedRoute>} />
                               <Route path="/delivery/help" element={<ProtectedRoute allowedRoles={DELIVERY_ROLES}><DeliveryLayout><Help /></DeliveryLayout></ProtectedRoute>} />
+
+                              {/* ════════════════════════════════
+                                  TICKETING HUB  /ticketing/*
+                                  Hidden until the backend is ready (VITE_TICKETING), always on with sample data.
+                              ════════════════════════════════ */}
+                              <Route path="/ticketing" element={<Navigate to={TICKETING_LIVE ? "/ticketing/overview" : "/"} replace />} />
+                              {TICKETING_LIVE ? (
+                                <Route path="/ticketing/:section" element={<ProtectedRoute allowedRoles={TICKETING_HUB_ROLES}><TicketingLayout><TicketingHub /></TicketingLayout></ProtectedRoute>} />
+                              ) : (
+                                <Route path="/ticketing/*" element={<Navigate to="/" replace />} />
+                              )}
 
                               {/* ════════════════════════════════
                                   ADMIN SHELL  /admin/*

@@ -17,6 +17,7 @@ import { registerFleet, fleetCheckAssignable } from "./fleetMock";
 import { registerPeople, peopleCheckAssignable } from "./peopleMock";
 import { registerContact } from "./contactMock";
 import { registerStorage } from "./storageMock";
+import { registerTicketing } from "./ticketingMock";
 import { DEFAULT_PRICE_TABLE, estimateRoadKm, quoteFromTable, type DeliveryPriceTable } from "../utils/deliveryPricing";
 import { analyzeOffTask, checkDeliveries, normalizePoints, summarize, type DeliveryStop } from "../screens/RiderMap/trackUtils";
 
@@ -152,12 +153,12 @@ on("post", /^\/api-user\/login$/, ({ body }) => {
     const userId = acct.role === "RIDER" ? "rider-1" : user?.userId ?? "user-2";
     // UserLoginResponse. products: the modules the company has; modules: the ones this person was given (src/utils/modules.ts).
     if (acct.storageOnly) return {
-        userId: { "0200000010": "st-ama", "0200000011": "st-yaw", "0200000012": "st-efua" }[phoneNumber] ?? "st-yaw",
+        userId: { "0200000020": "st-ama", "0200000021": "st-yaw", "0200000022": "st-efua" }[phoneNumber] ?? "st-yaw",
         token: `mock-token-${acct.tokenRole ?? acct.role.toLowerCase()}`, phoneNumber, name: acct.name, role: acct.role,
         companyId: "org-campus", companyName: "Campus Store Ltd", products: ["STORAGE"], modules: modulesOf(phoneNumber), office: null,
     };
     return {
-        userId, token: `mock-token-${acct.role.toLowerCase()}`, phoneNumber, name: acct.name, role: acct.role,
+        userId, token: `mock-token-${acct.role.toLowerCase()}`, phoneNumber, name: acct.name, role: acct.role, roles: acct.roles ?? [],
         companyId: "company-demo", companyName: "M&M Demo", products: COMPANY_PRODUCTS, modules: modulesOf(phoneNumber),
         office: {
             id: HOME_OFFICE.id, name: HOME_OFFICE.name, companyId: "company-demo", code: HOME_OFFICE.code,
@@ -430,6 +431,7 @@ registerFleet(on, { riders: RIDERS as any, offices: OFFICES as any, homeOfficeId
 registerPeople(on, { users: USERS as any, riders: RIDERS as any, offices: OFFICES as any, homeOfficeId: HOME_OFFICE.id, assignments: ASSIGNMENTS as any, fuelRequests: FUEL_REQUESTS as any });
 registerContact(on, { parcels: PARCELS, offices: OFFICES as any, homeOfficeId: HOME_OFFICE.id });
 registerStorage(on);
+registerTicketing(on);
 registerCustomer(on, { parcels: PARCELS, offices: OFFICES, serialize: serializeParcel, quote: (officeId: string, lat: number, lng: number, kg?: number) => mockDeliveryQuote(officeId, lat, lng, kg).price });
 
 // Everything through the drawer for a day: counter takings in, driver cash payouts and advances out.

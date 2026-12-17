@@ -16,6 +16,7 @@ export const createSampleAdapter = (): SoftphoneAdapter => {
         reject(callId) { kit().then((k) => k.reject(callId)); },
         hangup() { const id = current; current = null; if (id) kit().then((k) => k.hangup(id)); emit({ type: "disconnected", callId: id ?? undefined }); },
         mute() {},
+        hold() {}, // the sample provider holds on the server
         sendDigits() {},
         destroy() { current = null; },
     };

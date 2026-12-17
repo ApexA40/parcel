@@ -12,27 +12,32 @@ interface SidebarProps {
 }
 
 const navItems = [
-    { label: "Parcel Search", path: "/delivery/search", icon: SearchIcon, roles: ["FRONTDESK", "MANAGER"] },
-    { label: "Parcel Intake", path: "/delivery/intake", icon: ClipboardListIcon, roles: ["FRONTDESK", "MANAGER"] },
-    { label: "Pickup Request", path: "/delivery/pickup", icon: Package, roles: ["FRONTDESK", "MANAGER"] },
-    { label: "Package Assignments", path: "/delivery/assignments", icon: ClipboardListIcon, roles: ["MANAGER"] },
-    { label: "Active Deliveries", path: "/delivery/active", icon: TruckIcon, roles: ["MANAGER"] },
-    { label: "Rider Map", path: "/delivery/rider-map", icon: MapIcon, roles: ["MANAGER"] },
-    { label: "Fleet & Riders", path: "/delivery/fleet", icon: Bike, roles: ["MANAGER"] },
-    { label: "HR Dashboard", path: "/hr/dashboard", icon: Users, roles: ["MANAGER"] },
-    { label: "Contact Centre", path: "/cc/workspace", icon: Headphones, roles: ["MANAGER", "CALLER"] },
-    { label: "Storage Hub", path: "/storage/dashboard", icon: Warehouse, roles: ["MANAGER"] },
-    { label: "Pre-Delivery", path: "/delivery/call-center", icon: PhoneIcon, roles: ["MANAGER", "CALLER"] },
-    { label: "Home Delivery", path: "/delivery/call-center/home-delivery", icon: HomeIcon, roles: ["CALLER"] },
-    { label: "Post-Delivery", path: "/delivery/call-center/follow-up", icon: CheckCircleIcon, roles: ["CALLER"] },
-    { label: "Send SMS", path: "/delivery/sms", icon: MessageSquareText, roles: ["MANAGER", "CALLER"] },
-    { label: "Reconciliation", path: "/delivery/reconciliation", icon: DollarSignIcon, roles: ["MANAGER"] },
-    { label: "Counter Cash-up", path: "/delivery/cash-up", icon: Wallet, roles: ["MANAGER"] },
-    { label: "Analytics", path: "/delivery/analytics", icon: BarChart2, roles: ["MANAGER"] },
-    { label: "Edit Parcels", path: "/delivery/edit", icon: Edit, roles: ["MANAGER"] },
-    { label: "Addresses", path: "/delivery/addresses", icon: MapPin, roles: ["FRONTDESK", "MANAGER"] },
-    { label: "Branch Settings", path: "/delivery/branch-settings", icon: Building2, roles: ["MANAGER"] },
-    { label: "My HR", path: "/delivery/my-hr", icon: UserRound, roles: ["MANAGER", "CALLER"] },
+    // Core operations — available to frontdesk & manager
+    { label: "Parcel Search",       path: "/delivery/search",       icon: SearchIcon,        roles: ["FRONTDESK", "MANAGER"] },
+    { label: "Parcel Intake",       path: "/delivery/intake",       icon: ClipboardListIcon, roles: ["FRONTDESK", "MANAGER"] },
+    { label: "Pickup Request",      path: "/delivery/pickup",       icon: Package,           roles: ["FRONTDESK", "MANAGER"] },
+    { label: "Addresses",           path: "/delivery/addresses",    icon: MapPin,            roles: ["FRONTDESK", "MANAGER"] },
+    // Dispatch & tracking — manager only
+    { label: "Package Assignments", path: "/delivery/assignments",  icon: ClipboardListIcon, roles: ["MANAGER"] },
+    { label: "Active Deliveries",   path: "/delivery/active",       icon: TruckIcon,         roles: ["MANAGER"] },
+    { label: "Rider Map",           path: "/delivery/rider-map",    icon: MapIcon,           roles: ["MANAGER"] },
+    { label: "Storage Hub",         path: "/storage/dashboard",     icon: Warehouse,         roles: ["MANAGER"] },
+    // Finance & reporting
+    { label: "Reconciliation",      path: "/delivery/reconciliation", icon: DollarSignIcon,  roles: ["MANAGER"] },
+    { label: "Counter Cash-up",     path: "/delivery/cash-up",      icon: Wallet,            roles: ["MANAGER"] },
+    { label: "Analytics",           path: "/delivery/analytics",    icon: BarChart2,         roles: ["MANAGER"] },
+    // Settings & tools
+    { label: "Edit Parcels",        path: "/delivery/edit",         icon: Edit,              roles: ["MANAGER"] },
+    { label: "Send SMS",            path: "/delivery/sms",          icon: MessageSquareText, roles: ["MANAGER"] },
+    { label: "Branch Settings",     path: "/delivery/branch-settings", icon: Building2,      roles: ["MANAGER"] },
+    // Commented out — not in use
+    // { label: "Fleet & Riders",   path: "/delivery/fleet",                          icon: Bike,           roles: ["MANAGER"] },
+    // { label: "HR Dashboard",     path: "/hr/dashboard",                            icon: Users,          roles: ["MANAGER"] },
+    // { label: "My HR",            path: "/delivery/my-hr",                          icon: UserRound,      roles: ["MANAGER", "CALLER"] },
+    // { label: "Contact Centre",   path: "/cc/workspace",                            icon: Headphones,     roles: ["MANAGER", "CALLER"] },
+    // { label: "Pre-Delivery",     path: "/delivery/call-center",                    icon: PhoneIcon,      roles: ["MANAGER", "CALLER"] },
+    // { label: "Home Delivery",    path: "/delivery/call-center/home-delivery",      icon: HomeIcon,       roles: ["CALLER"] },
+    // { label: "Post-Delivery",    path: "/delivery/call-center/follow-up",          icon: CheckCircleIcon, roles: ["CALLER"] },
 ];
 
 export const DeliverySidebar: React.FC<SidebarProps> = ({ isOpen, onToggle }) => {
