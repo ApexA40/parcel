@@ -20,6 +20,7 @@ export const AreaLayout: React.FC<{
     base: string;
     areaName: string;
     sections: AreaSection[];
+    /** Where "back" goes; empty hides the link (e.g. a storage-only organisation has nowhere else to go). */
     home: string;
     homeLabel?: string;
     /** Query parameters kept when moving between sections (e.g. the admin's station filter). */
@@ -73,9 +74,9 @@ export const AreaLayout: React.FC<{
                     })}
                 </nav>
                 <div className="space-y-2 border-t border-gray-200 p-3 dark:border-gray-800">
-                    <Link to={home} className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-100 dark:text-gray-300">
+                    {home && <Link to={home} className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-100 dark:text-gray-300">
                         <span className="rounded-lg bg-gray-100 p-1.5 dark:bg-gray-800"><ArrowLeft size={18} /></span>{homeLabel}
-                    </Link>
+                    </Link>}
                     <button onClick={() => { if (window.confirm("Log out?") && confirmLogout()) { logout(); window.location.href = "/login"; } }}
                         className="flex w-full items-center gap-3 rounded-lg bg-red-50 px-3 py-2.5 text-sm font-semibold text-red-600 hover:bg-red-100">
                         <span className="rounded-lg bg-red-100 p-1.5"><LogOut size={18} /></span>Logout

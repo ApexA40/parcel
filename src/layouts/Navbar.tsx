@@ -9,6 +9,7 @@ import { useTheme } from "../contexts/ThemeContext";
 import { API_V2 } from "../config/api";
 import { HR_SECTIONS } from "../screens/People/hrSections";
 import { CC_SECTIONS } from "../screens/Contact/ccSections";
+import { STORAGE_SECTIONS } from "../screens/Storage/storageSections";
 import { confirmLogout } from "../utils/unsavedGuard";
 
 interface NavbarProps {
@@ -94,6 +95,8 @@ const routeTitles: Record<string, { title: string; description: string }> = {
 };
 
 const getAccountMenuItems = (pathname: string) => {
+    // Storage Hub has no ParcelFlow preferences or help pages (storage-only staff can't open them).
+    if (pathname.startsWith("/storage")) return [];
     const isAdmin = pathname.startsWith("/admin");
     const isDelivery = pathname.startsWith("/delivery");
     const prefix = isAdmin ? "/parcel" : isDelivery ? "/delivery" : "/parcel";
@@ -112,7 +115,8 @@ export const Navbar: React.FC<NavbarProps> = ({ onMenuClick }) => {
     const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
     const menuRef = useRef<HTMLDivElement>(null);
 
-    const hrSection = HR_SECTIONS.find((s) => location.pathname === `/hr/${s.key}`) ?? CC_SECTIONS.find((s) => location.pathname === `/cc/${s.key}`);
+    const hrSection = HR_SECTIONS.find((s) => location.pathname === `/hr/${s.key}`) ?? CC_SECTIONS.find((s) => location.pathname === `/cc/${s.key}`)
+        ?? STORAGE_SECTIONS.find((s) => location.pathname === `/storage/${s.key}`);
     const routeInfo = routeTitles[location.pathname] || (hrSection && { title: hrSection.title, description: hrSection.description }) || {
         title: "Parcel Management",
         description: "Manage parcel operations",
@@ -159,6 +163,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onMenuClick }) => {
         RIDER: "Rider",
         CALLER: "Call Center",
         VENDOR: "Vendor",
+        STORAGE: "Storage staff",
     };
 
     const getRoleLabel = (role: string) => {

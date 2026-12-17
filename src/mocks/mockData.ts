@@ -117,7 +117,7 @@ export const SHELVES = OFFICES.flatMap((o) =>
 
 // ── Demo login accounts (any password works) ────────────────────
 // Roles use the backend's spelling (SUPERADMIN, CALLCENTER), as /api-user/login returns them.
-export const DEMO_ACCOUNTS: Record<string, { name: string; role: string; email: string }> = {
+export const DEMO_ACCOUNTS: Record<string, { name: string; role: string; email: string; tokenRole?: string; storageOnly?: boolean }> = {
     "0200000001": { name: "Abena Owusu", role: "ADMIN", email: "admin@demo.parcelflow" },
     "0200000002": { name: "Kofi Mensah", role: "MANAGER", email: "manager@demo.parcelflow" },
     "0200000003": { name: "Akosua Boateng", role: "FRONTDESK", email: "frontdesk@demo.parcelflow" },
@@ -125,6 +125,10 @@ export const DEMO_ACCOUNTS: Record<string, { name: string; role: string; email: 
     "0200000005": { name: "Kwame Asante", role: "RIDER", email: "rider@demo.parcelflow" },
     "0200000006": { name: "Nana Osei", role: "SUPERADMIN", email: "super@demo.parcelflow" },
     "0200000007": { name: "Glow Beauty Shop", role: "VENDOR", email: "partner@demo.parcelflow" },
+    // A storage-only organisation (Storage Hub on its own): its admin, a storage staff member and an auditor.
+    "0200000010": { name: "Ama Darko", role: "ADMIN", email: "admin@campusstore.demo", tokenRole: "storeadmin", storageOnly: true },
+    "0200000011": { name: "Yaw Mensah", role: "STORAGE", email: "yaw@campusstore.demo", storageOnly: true },
+    "0200000012": { name: "Efua Sarpong", role: "STORAGE", email: "efua@campusstore.demo", tokenRole: "storeauditor", storageOnly: true },
 };
 
 // ── Riders ──────────────────────────────────────────────────────

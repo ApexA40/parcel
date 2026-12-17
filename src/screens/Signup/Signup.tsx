@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
     AlertCircle, ArrowLeft, ArrowRight, Building2, CheckCircle2, Eye, EyeOff,
     Loader, Lock, Mail, MapPin, Phone, User,
@@ -56,6 +56,9 @@ const normalizePhoneForBackend = (input: string): string => {
 
 export const Signup = (): JSX.Element => {
     const navigate = useNavigate();
+    // /signup?product=storage signs an organisation up for the Storage Hub only (its own dashboard, no parcel screens).
+    const [params] = useSearchParams();
+    const storageOnly = params.get("product") === "storage";
     const [showPassword, setShowPassword] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [done, setDone] = useState(false);
@@ -108,6 +111,7 @@ export const Signup = (): JSX.Element => {
             phoneNumber: normalizePhoneForBackend(form.phone),
             password: form.password,
             plan,
+            products: storageOnly ? ["STORAGE"] : ["PARCEL"],
         });
 
         setSubmitting(false);
@@ -169,7 +173,7 @@ export const Signup = (): JSX.Element => {
 
                 <div className="relative">
                     <h1 className="text-3xl font-extrabold leading-tight tracking-tight xl:text-4xl">
-                        Set up your delivery
+                        {storageOnly ? <>Run your storage</> : <>Set up your delivery</>}
                         <br />
                         operation in{" "}
                         <span className="bg-gradient-to-r from-[#ea690c] to-[#ff8c3a] bg-clip-text text-transparent">
@@ -178,11 +182,15 @@ export const Signup = (): JSX.Element => {
                         .
                     </h1>
                     <ul className="mt-8 space-y-4">
-                        {[
+                        {(storageOnly ? [
+                            "Photo and QR label on every item at drop-off",
+                            "Shelf-level locations, moves and stock counts",
+                            "Verified collection with a one-time code and full custody history",
+                        ] : [
                             "Purpose-built hubs for front desk, dispatch and call center",
                             "Real-time rider tracking and automated reconciliation",
                             "Multi-branch, white-label — your brand on every screen",
-                        ].map(item => (
+                        ]).map(item => (
                             <li key={item} className="flex items-start gap-3 text-sm text-neutral-600">
                                 <CheckCircle2 className="mt-0.5 h-5 w-5 flex-shrink-0 text-[#ea690c]" />
                                 {item}
@@ -266,7 +274,7 @@ export const Signup = (): JSX.Element => {
                         /* ── Form ── */
                         <form onSubmit={handleSubmit} className="w-full max-w-md" noValidate>
                             <h2 className="text-2xl font-extrabold tracking-tight text-neutral-900 sm:text-3xl">
-                                Create your company account
+                                {storageOnly ? "Create your storage organisation" : "Create your company account"}
                             </h2>
                             <p className="mt-2 text-sm text-neutral-500">
                                 Start your free trial — no credit card required.
@@ -310,8 +318,8 @@ export const Signup = (): JSX.Element => {
                             <div className="mt-5 space-y-4">
                                 <Field
                                     icon={Building2}
-                                    label="Company name"
-                                    placeholder="e.g. M&M Logistics"
+                                    label={storageOnly ? "Organisation name" : "Company name"}
+                                    placeholder={storageOnly ? "e.g. Campus Store Ltd" : "e.g. M&M Logistics"}
                                     value={form.companyName}
                                     onChange={e => setField("companyName", e.target.value)}
                                     error={errors.companyName}

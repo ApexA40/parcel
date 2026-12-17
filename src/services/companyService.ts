@@ -11,6 +11,8 @@ interface CompanyRegistrationRequest {
     password: string;
     /** starter | growth | enterprise */
     plan?: string;
+    /** Which products the organisation signs up for: ["PARCEL"] (default) or ["STORAGE"] for a storage-only organisation. */
+    products?: ("PARCEL" | "STORAGE")[];
 }
 
 interface CompanyRegistrationResponse {

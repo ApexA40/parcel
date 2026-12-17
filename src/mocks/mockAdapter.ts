@@ -15,6 +15,7 @@ import { registerVendor } from "./vendorMock";
 import { registerFleet, fleetCheckAssignable } from "./fleetMock";
 import { registerPeople, peopleCheckAssignable } from "./peopleMock";
 import { registerContact } from "./contactMock";
+import { registerStorage } from "./storageMock";
 import { DEFAULT_PRICE_TABLE, estimateRoadKm, quoteFromTable, type DeliveryPriceTable } from "../utils/deliveryPricing";
 import { analyzeOffTask, checkDeliveries, normalizePoints, summarize, type DeliveryStop } from "../screens/RiderMap/trackUtils";
 
@@ -130,6 +131,16 @@ on("post", /^\/api-company\/resend-verification$/, ({ body }) => {
     if (String(body.email).startsWith("unknown")) throw { status: 404, message: "No company is waiting for verification with that email." };
     return { message: "Verification email resent." };
 });
+// Company sign-up (ParcelFlow or a storage-only organisation). The company stays disabled until its email is verified.
+on("post", /^\/api-company\/register$/, ({ body }) => {
+    const errors: Record<string, string> = {};
+    if (!String(body?.companyName ?? "").trim()) errors.companyName = "Company name is required";
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(body?.workEmail ?? ""))) errors.workEmail = "Enter a valid email address";
+    if (String(body?.workEmail ?? "").startsWith("taken")) errors.workEmail = "A company with this email already exists";
+    if (body?.products !== undefined && (!Array.isArray(body.products) || !body.products.length || body.products.some((p: string) => !["PARCEL", "STORAGE"].includes(p)))) errors.products = "Choose ParcelFlow, Storage Hub or both";
+    if (Object.keys(errors).length) { const e: any = { status: 400, message: "Validation failed" }; e.data = errors; throw e; }
+    return { companyId: `company-${Date.now()}`, companyName: body.companyName, email: body.workEmail, enabled: false, products: body.products ?? ["PARCEL"], message: "Company registered. Check your email to verify your account." };
+});
 on("post", /^\/api-user\/login$/, ({ body }) => {
     const phone = String(body?.phoneNumber ?? "").replace(/\D/g, "").replace(/^233/, "0");
     // A company that hasn't verified its email yet (same message as the real backend).
@@ -138,10 +149,15 @@ on("post", /^\/api-user\/login$/, ({ body }) => {
     const [phoneNumber, acct] = DEMO_ACCOUNTS[phone] ? [phone, DEMO_ACCOUNTS[phone]] : byEmail ?? ["0200000002", DEMO_ACCOUNTS["0200000002"]];
     const user = USERS.find((u) => u.phoneNumber === phoneNumber);
     const userId = acct.role === "RIDER" ? "rider-1" : user?.userId ?? "user-2";
-    // UserLoginResponse
+    // UserLoginResponse. products: what the company uses (ParcelFlow, Storage Hub or both).
+    if (acct.storageOnly) return {
+        userId: { "0200000010": "st-ama", "0200000011": "st-yaw", "0200000012": "st-efua" }[phoneNumber] ?? "st-yaw",
+        token: `mock-token-${acct.tokenRole ?? acct.role.toLowerCase()}`, phoneNumber, name: acct.name, role: acct.role,
+        companyId: "org-campus", companyName: "Campus Store Ltd", products: ["STORAGE"], office: null,
+    };
     return {
         userId, token: `mock-token-${acct.role.toLowerCase()}`, phoneNumber, name: acct.name, role: acct.role,
-        companyId: "company-demo", companyName: "M&M Demo",
+        companyId: "company-demo", companyName: "M&M Demo", products: ["PARCEL", "STORAGE"],
         office: {
             id: HOME_OFFICE.id, name: HOME_OFFICE.name, companyId: "company-demo", code: HOME_OFFICE.code,
             address: HOME_OFFICE.address, phoneNumber: HOME_OFFICE.phoneNumber, location: HOME_OFFICE.location,
@@ -412,6 +428,7 @@ registerVendor(on, { parcels: PARCELS, offices: OFFICES, page, serialize: serial
 registerFleet(on, { riders: RIDERS as any, offices: OFFICES as any, homeOfficeId: HOME_OFFICE.id, assignments: ASSIGNMENTS as any });
 registerPeople(on, { users: USERS as any, riders: RIDERS as any, offices: OFFICES as any, homeOfficeId: HOME_OFFICE.id, assignments: ASSIGNMENTS as any, fuelRequests: FUEL_REQUESTS as any });
 registerContact(on, { parcels: PARCELS, offices: OFFICES as any, homeOfficeId: HOME_OFFICE.id });
+registerStorage(on);
 registerCustomer(on, { parcels: PARCELS, offices: OFFICES, serialize: serializeParcel, quote: (officeId: string, lat: number, lng: number, kg?: number) => mockDeliveryQuote(officeId, lat, lng, kg).price });
 
 // Everything through the drawer for a day: counter takings in, driver cash payouts and advances out.
