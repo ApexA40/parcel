@@ -10,9 +10,9 @@ The Storage Hub is sold in two ways, and one backend serves both:
 **Status of the frontend.**
 - The frontend is finished and runs on sample data (`npm run dev:mock`). Any password works.
 - Storage-only organisation (Campus Store Ltd):
-  - `0200000010`: Ama Darko, storage admin, sees both facilities.
-  - `0200000011`: Yaw Mensah, intake, storekeeper and release, Legon only.
-  - `0200000012`: Efua Sarpong, auditor (read-only).
+  - `0200000020`: Ama Darko, storage admin, sees both facilities.
+  - `0200000021`: Yaw Mensah, intake, storekeeper and release, Legon only.
+  - `0200000022`: Efua Sarpong, auditor (read-only).
 - ParcelFlow company with Storage switched on: manager `0200000002` (supervisor at Legon) and admin `0200000001`.
 - The sample one-time collection code is always **123456**.
 

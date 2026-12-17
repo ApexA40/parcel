@@ -650,14 +650,14 @@ export const StationManagement = (): JSX.Element => {
                                         <div className="rounded-lg border border-[#d1d1d1] p-3 space-y-3">
                                             <div className="flex items-center justify-between gap-3">
                                                 <div>
-                                                    <Label className="block text-sm font-semibold text-neutral-800">Pickup charge</Label>
-                                                    <p className="text-xs text-[#5d5d5d]">Filled in automatically on Pickup Requests at this station. Switch off for stations that don't charge for pickups.</p>
+                                                    <Label className="block text-sm font-semibold text-neutral-800">Minimum pickup charge</Label>
+                                                    <p className="text-xs text-[#5d5d5d]">The lowest amount staff can charge on a Pickup Request at this station, filled in automatically. Switch off for stations that don't charge for pickups.</p>
                                                 </div>
                                                 <Switch checked={pickupEnabled} onCheckedChange={setPickupEnabled} aria-label="Charge for pickups at this station" />
                                             </div>
                                             {pickupEnabled && (
                                                 <div>
-                                                    <Label className="block text-xs font-medium text-neutral-700 mb-1">Amount per pickup (GHC)</Label>
+                                                    <Label className="block text-xs font-medium text-neutral-700 mb-1">Minimum charge per pickup (GHC)</Label>
                                                     <Input
                                                         type="number" min="0" step="0.5" inputMode="decimal"
                                                         value={pickupAmount}

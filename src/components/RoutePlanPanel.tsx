@@ -60,6 +60,19 @@ export const RoutePlanPanel = ({ parcels, station, onChange }: Props) => {
     const [mapReady, setMapReady] = useState(false);
     const mapEl = useRef<HTMLDivElement>(null);
     const map = useRef<any>(null);
+    // Where the person assigning is now: the map's first view. null = not known (denied, unavailable, too slow).
+    const [me, setMe] = useState<LatLng | null>(null);
+
+    useEffect(() => {
+        if (typeof navigator === "undefined" || !navigator.geolocation) return;
+        let cancelled = false;
+        navigator.geolocation.getCurrentPosition(
+            (pos) => { if (!cancelled) setMe({ lat: pos.coords.latitude, lng: pos.coords.longitude }); },
+            () => { /* denied or unavailable: the map starts at the station instead */ },
+            { enableHighAccuracy: false, timeout: 10_000, maximumAge: 5 * 60_000 },
+        );
+        return () => { cancelled = true; };
+    }, []);
 
     const report = useCallback((p: RoutePlan | null) => {
         setPlan(p);
@@ -86,7 +99,7 @@ export const RoutePlanPanel = ({ parcels, station, onChange }: Props) => {
                 const g = (window as any).google;
                 directions.current = new g.maps.DirectionsService();
                 if (mapEl.current) {
-                    map.current = new g.maps.Map(mapEl.current, { center: start ?? stops[0] ?? { lat: 5.6037, lng: -0.187 }, zoom: 12, mapTypeControl: false, streetViewControl: false, fullscreenControl: false });
+                    map.current = new g.maps.Map(mapEl.current, { center: me ?? start ?? stops[0] ?? { lat: 5.6037, lng: -0.187 }, zoom: 13, mapTypeControl: false, streetViewControl: false, fullscreenControl: false });
                     setMapReady(true);
                 }
             })
@@ -152,6 +165,19 @@ export const RoutePlanPanel = ({ parcels, station, onChange }: Props) => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [plan, mapReady]);
 
+    useEffect(() => {
+        const g = (window as any).google;
+        if (!g || !mapReady || !map.current || !me) return;
+        const marker = new g.maps.Marker({
+            map: map.current, position: me, title: "You are here", zIndex: 4,
+            icon: { path: g.maps.SymbolPath.CIRCLE, scale: 8, fillColor: "#2563eb", fillOpacity: 1, strokeColor: "#fff", strokeWeight: 3 },
+        });
+        // The first view is where the person assigning is. A planned route, once drawn, is fitted instead.
+        if (!plan?.order.length) map.current.setCenter(me);
+        return () => marker.setMap(null);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [me, mapReady]);
+
     const legKm = (id: string) => plan?.legs.find((l) => l.to === id);
 
     return (
@@ -161,7 +187,7 @@ export const RoutePlanPanel = ({ parcels, station, onChange }: Props) => {
                 {!mapReady && (
                     <div className="absolute inset-0 z-10 bg-gray-50 flex flex-col items-center justify-center text-center p-4 text-xs text-[#5d5d5d]">
                         <Route className="w-6 h-6 text-gray-300 mb-1" />
-                        Map unavailable. The planned order is listed on the right.
+                        Map unavailable. The order is listed <span className="md:hidden">below</span><span className="hidden md:inline">on the right</span>.
                     </div>
                 )}
             </div>
@@ -170,7 +196,27 @@ export const RoutePlanPanel = ({ parcels, station, onChange }: Props) => {
                 {busy ? (
                     <div className="flex items-center gap-2 text-sm text-[#5d5d5d] py-6"><Loader className="w-4 h-4 animate-spin" /> Planning the best route…</div>
                 ) : stops.length === 0 ? (
-                    <p className="text-sm text-[#5d5d5d] py-4">None of these parcels have a delivery pin, so there's no route to plan.</p>
+                    <div className="rounded-lg border border-[#e3e3e3] bg-gray-50 p-3">
+                        <p className="flex items-center gap-1.5 text-sm font-medium text-neutral-800">
+                            <MapPinOff className="w-4 h-4 text-[#9a9a9a]" /> No route to plan
+                        </p>
+                        <p className="text-xs text-[#5d5d5d] mt-1">
+                            {parcels.length === 1 ? "This parcel has" : "These parcels have"} no map pin for the delivery address, so there's no route to draw.
+                            You can still assign {parcels.length === 1 ? "it" : "them"}; the rider gets {parcels.length === 1 ? "it" : "them"} in this order.
+                        </p>
+                        <ol className="mt-2 space-y-1">
+                            {parcels.map((p, i) => (
+                                <li key={p.parcelId} className="flex items-center gap-2 rounded-md border border-[#ececec] bg-white px-2 py-1.5">
+                                    <span className="h-5 w-5 shrink-0 rounded-full bg-[#9a9a9a] text-white text-[10px] font-bold flex items-center justify-center">{i + 1}</span>
+                                    <span className="min-w-0 flex-1">
+                                        <span className="block text-sm text-neutral-800 truncate">{p.receiverName ?? p.parcelId}</span>
+                                        <span className="block text-[11px] text-[#9a9a9a] truncate">{p.receiverAddress ?? "No address"}</span>
+                                    </span>
+                                </li>
+                            ))}
+                        </ol>
+                        <p className="text-[11px] text-[#9a9a9a] mt-2">To plan a route next time, add a delivery pin in Parcel Search.</p>
+                    </div>
                 ) : plan && (
                     <>
                         <div className="grid grid-cols-2 gap-2 mb-2">
@@ -240,7 +286,7 @@ export const RoutePlanPanel = ({ parcels, station, onChange }: Props) => {
                     </>
                 )}
 
-                {unpinned.length > 0 && (
+                {stops.length > 0 && unpinned.length > 0 && (
                     <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 p-2">
                         <p className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-900">
                             <MapPinOff className="w-3.5 h-3.5" /> {unpinned.length} without a pin, added after the planned stops

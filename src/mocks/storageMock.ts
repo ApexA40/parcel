@@ -388,11 +388,20 @@ export const registerStorage = (on: On) => {
         return S.customers.filter((c) => (phone && c.phone === phone) || (c.studentId && c.studentId === q)).slice(0, 5).map((c) => customerOut(c, who));
     });
 
+    /** The real backend takes customer `name`/`hall` and release `collectorType`; map them to the names used here. */
+    const fromWire = (body: any) => {
+        if (!body || typeof body !== "object") return body;
+        const out = { ...body };
+        if (body.customer) out.customer = { ...body.customer, fullName: body.customer.fullName ?? body.customer.name, hostelOrRoom: body.customer.hostelOrRoom ?? body.customer.hall };
+        if (body.collectorType && !body.collector) out.collector = body.collectorType;
+        return out;
+    };
+
     // ── Photos ──────────────────────────────────────────────────
     on("post", new RegExp(`${BASE}/photos$`), ({ body, config }) => {
         const who = whoFrom(config);
         const file = body instanceof FormData ? body.get("file") : null;
-        const kind = (body instanceof FormData ? String(body.get("kind") ?? "OVERALL") : "OVERALL") as PhotoKind;
+        const kind = String(config.params?.kind ?? (body instanceof FormData ? body.get("kind") : null) ?? "OVERALL") as PhotoKind;
         if (!(file instanceof Blob)) fail(400, "No photo was sent.");
         if ((file as Blob).size > 8 * 1024 * 1024) fail(400, "Photos must be under 8 MB.");
         if (!/^image\//.test((file as Blob).type)) fail(400, "That isn't a photo.");
@@ -446,6 +455,7 @@ export const registerStorage = (on: On) => {
 
     const replays = new Map<string, string>();
     on("post", new RegExp(`${BASE}/bookings$`), ({ body, config }) => {
+        body = fromWire(body);
         const who = whoFrom(config);
         need(who, "intake", "register items");
         if (body?.idempotencyKey && replays.has(body.idempotencyKey)) return detailOut(findBooking(replays.get(body.idempotencyKey)!), who);
@@ -517,6 +527,7 @@ export const registerStorage = (on: On) => {
         return detailOut(b, who);
     });
     on("put", new RegExp(`${BASE}/bookings/([^/]+)$`), ({ match, body, config }) => {
+        body = fromWire(body);
         const who = whoFrom(config);
         need(who, "intake", "change bookings");
         const b = findBooking(match[1]);
@@ -727,6 +738,7 @@ export const registerStorage = (on: On) => {
         return { sentTo: maskPhone(S.customers.find((c) => c.id === b.customerId)!.phone), expiresAt: S.otps[b.id].expiresAt };
     });
     on("post", new RegExp(`${BASE}/bookings/([^/]+)/release$`), ({ match, body, config }) => {
+        body = fromWire(body);
         const who = whoFrom(config);
         need(who, "release", "release items");
         const b = findBooking(match[1]);
@@ -873,6 +885,16 @@ export const registerStorage = (on: On) => {
         x!.actions.push({ at: Date.now(), byName: who.name, note: body.note.trim() });
         x!.evidence.push(...photoRefs(body.evidencePhotoIds ?? [], who));
         if (body.status === "INVESTIGATING") x!.status = "INVESTIGATING";
+        return x;
+    });
+    on("post", new RegExp(`${BASE}/incidents/([^/]+)/close$`), ({ match, config }) => {
+        const who = whoFrom(config);
+        need(who, "resolveException", "close exceptions");
+        const x = S.incidents.find((i) => i.id === match[1]) ?? fail(404, "Exception not found.");
+        facilityOk(who, x!.facilityId);
+        if (x!.status !== "RESOLVED") fail(409, "Only a resolved exception can be closed.");
+        Object.assign(x!, { status: "CLOSED", closedAt: Date.now(), closedByName: who.name });
+        audit(who, "EXCEPTION_CLOSED", x!.ref);
         return x;
     });
     on("post", new RegExp(`${BASE}/incidents/([^/]+)/resolve$`), ({ match, body, config }) => {

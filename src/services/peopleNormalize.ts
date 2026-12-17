@@ -7,7 +7,7 @@
  *  - moves without `fromOfficeName` / `toOfficeName`, exits without `officeName`.
  * We fill in only what's missing, so nothing changes if the server later sends the names itself.
  */
-import type { CriticalRole, Exit, Movement, TrainingSession } from "./peopleService";
+import type { CriticalRole, Exit, Movement, PeopleOverview, TrainingSession } from "./peopleService";
 
 export interface NameLookup {
     employee: (id?: string | null) => string | undefined;
@@ -104,4 +104,53 @@ export const datesToMillis = <T>(x: T, depth = 0): T => {
         if (n !== v) { out ??= { ...(x as Record<string, unknown>) }; out[k] = n; }
     }
     return (out ?? x) as T;
+};
+
+const obj = (v: unknown): Record<string, any> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, any>) : {});
+const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+const rate = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+/**
+ * The HR overview with every part the dashboards read filled in. The live backend has sent an overview
+ * without `attendance30`, which crashed the admin dashboard; a missing part now shows as "—" or 0.
+ */
+export const normalizeOverview = (raw: unknown): PeopleOverview => {
+    const o = obj(raw);
+    const att = obj(o.attendance30);
+    const tr = obj(o.training);
+    const a = obj(o.attention);
+    const ch = o.charts == null ? undefined : obj(o.charts);
+    return {
+        ...o,
+        headcount: num(o.headcount),
+        byStatus: obj(o.byStatus),
+        byRole: obj(o.byRole),
+        attendance30: { ...att, attendanceRate: rate(att.attendanceRate), punctualityRate: rate(att.punctualityRate), absences: num(att.absences), lates: num(att.lates) },
+        training: { ...tr, required: num(tr.required), authorised: num(tr.authorised), assessed: num(tr.assessed), passed: num(tr.passed) },
+        exitsLast12Months: num(o.exitsLast12Months),
+        charts: ch && {
+            ...ch,
+            attendanceByDay: arr(ch.attendanceByDay),
+            trainingBySkill: arr(ch.trainingBySkill),
+            leaveByType: arr(ch.leaveByType),
+            reviewBands: arr(ch.reviewBands),
+        },
+        attention: {
+            ...a,
+            checkInsDue: arr(a.checkInsDue),
+            readyToSignOff: arr(a.readyToSignOff),
+            refreshersDue: arr(a.refreshersDue),
+            untrainedWorking: arr(a.untrainedWorking),
+            leavePending: num(a.leavePending),
+            openCases: num(a.openCases),
+            exitsOpen: arr(a.exitsOpen),
+            filesIncomplete: num(a.filesIncomplete),
+            contractsEnding: arr(a.contractsEnding),
+            lateToday: num(a.lateToday),
+            absentToday: num(a.absentToday),
+            backupsMissing: num(a.backupsMissing),
+            attendanceConcerns: arr(a.attendanceConcerns),
+        },
+    } as PeopleOverview;
 };

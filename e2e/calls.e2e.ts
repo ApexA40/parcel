@@ -41,6 +41,8 @@ const ringMe = async (page: Page, number = "0549365745") => {
 };
 
 test.describe("calls through the phone system", () => {
+    // Real ring times plus a login: a slow machine running two browsers can pass 60 s without anything being wrong.
+    test.describe.configure({ timeout: 90_000 });
     test.beforeEach(async ({ page }) => { await login(page, "agent"); await expect(page).toHaveURL(/\/cc\/workspace/); });
 
     test("outgoing, answered: ringing, connected, hang up, then the outcome", async ({ page }) => {
@@ -48,6 +50,7 @@ test.describe("calls through the phone system", () => {
         await page.getByRole("button", { name: /^Call 0\d{9}$/ }).click();
         await expect(callState(page)).toHaveText("Ringing", SLOW);
         await expect(callState(page)).toHaveText("Connected", SLOW);
+        await expect(page.getByText(/^The customer sees 030 2\d{2} 4400 \(Main line\)$/)).toBeVisible();
         await expect(page.getByRole("button", { name: "Save outcome" })).toBeDisabled();
         await expect(page.getByText("Save the outcome once the call has ended.")).toBeVisible();
 
@@ -73,9 +76,11 @@ test.describe("calls through the phone system", () => {
         await ringMe(page);
         const banner = page.getByRole("alertdialog", { name: "Incoming call" });
         await expect(banner).toBeVisible(SLOW);
+        await expect(banner).toContainText(/: (Main line|Customer service)/);
         await banner.getByRole("button", { name: "Answer" }).click();
         await expect(banner).toHaveCount(0);
         await expect(callState(page)).toHaveText("Connected", SLOW);
+        await expect(page.getByText(/^The customer rang 0\d{2} 2\d{2} 440\d \((Main line|Customer service)\)$/)).toBeVisible();
         await expect(page.getByLabel("My status")).toHaveValue("ON_CALL");
 
         await page.getByRole("button", { name: "Hang up" }).first().click();
@@ -111,8 +116,8 @@ test.describe("calls through the phone system", () => {
     });
 
     test("provider down: the app says so and falls back to the agent's own phone", async ({ page }) => {
-        // Open the task first: if the provider is already down when the page loads the calling kit,
-        // the app (rightly) offers "call from your phone" before any Call button appears.
+        // Open the task first: its Call button appears once the browser phone is connected. Switching the provider
+        // off before that races the phone's start-up, and the panel then offers only the tel: link (no Call button).
         const number = await openTaskWithNumber(page, /\d$/);
         await sampleControls(page);
         await page.getByLabel("The phone provider is down").check();

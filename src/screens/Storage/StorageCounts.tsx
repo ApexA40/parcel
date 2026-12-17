@@ -131,9 +131,9 @@ const Report = ({ count, onException }: { count: CountSession; onException: (i: 
     const download = async () => {
         await storageService.logExport({ report: "count", rows: r.missing.length + r.misplaced.length + r.unexpected.length });
         csvDownload(`count-${count.id}.csv`, ["Problem", "Item", "Recorded at", "Found at", "Status"], [
-            ...r.missing.map((m) => ["Missing", m.ref, m.locationPath, "", ""]),
-            ...r.misplaced.map((m) => ["Misplaced", m.ref, m.recordedPath, m.foundPath, ""]),
-            ...r.unexpected.map((m) => ["Unexpected", m.ref, m.recordedPath, m.foundPath, ITEM_STATUS_LABEL[m.status]]),
+            ...r.missing.map((m) => ["Missing", m.ref, m.locationPath ?? "", "", ""]),
+            ...r.misplaced.map((m) => ["Misplaced", m.ref, m.recordedPath ?? "", m.foundPath ?? "", ""]),
+            ...r.unexpected.map((m) => ["Unexpected", m.ref, m.recordedPath ?? "", m.foundPath ?? "", m.status ? ITEM_STATUS_LABEL[m.status] : ""]),
         ]);
     };
     return (
@@ -147,9 +147,9 @@ const Report = ({ count, onException }: { count: CountSession; onException: (i: 
             <Card title="Discrepancies" actions={can("export") && <Btn small kind="outline" onClick={download}><Download className="h-4 w-4" />CSV</Btn>}>
                 {!r.missing.length && !r.misplaced.length && !r.unexpected.length ? <Empty>Everything matched.</Empty> : (
                     <ul className="divide-y text-sm">
-                        {r.missing.map((m) => <li key={m.itemId} className="flex flex-wrap items-center gap-2 px-4 py-2"><span className="w-24 text-xs font-semibold text-red-700">Missing</span><span className="font-mono text-xs">{m.ref}</span><span className="text-xs text-gray-500">recorded at {m.locationPath}</span><Btn small kind="ghost" className="ml-auto" onClick={() => onException({ id: m.itemId, ref: m.ref })}>Open exception</Btn></li>)}
-                        {r.misplaced.map((m) => <li key={m.itemId} className="flex flex-wrap items-center gap-2 px-4 py-2"><span className="w-24 text-xs font-semibold text-amber-700">Wrong shelf</span><span className="font-mono text-xs">{m.ref}</span><span className="text-xs text-gray-500">recorded {m.recordedPath}, found {m.foundPath}</span></li>)}
-                        {r.unexpected.map((m) => <li key={m.itemId} className="flex flex-wrap items-center gap-2 px-4 py-2"><span className="w-24 text-xs font-semibold text-red-700">Unexpected</span><span className="font-mono text-xs">{m.ref}</span><span className="text-xs text-gray-500">{ITEM_STATUS_LABEL[m.status]}{m.recordedPath ? `, recorded at ${m.recordedPath}` : ""}; found {m.foundPath}</span></li>)}
+                        {r.missing.map((m) => <li key={m.itemId} className="flex flex-wrap items-center gap-2 px-4 py-2"><span className="w-24 text-xs font-semibold text-red-700">Missing</span><span className="font-mono text-xs">{m.ref}</span>{m.locationPath && <span className="text-xs text-gray-500">recorded at {m.locationPath}</span>}<Btn small kind="ghost" className="ml-auto" onClick={() => onException({ id: m.itemId, ref: m.ref })}>Open exception</Btn></li>)}
+                        {r.misplaced.map((m) => <li key={m.itemId} className="flex flex-wrap items-center gap-2 px-4 py-2"><span className="w-24 text-xs font-semibold text-amber-700">Wrong shelf</span><span className="font-mono text-xs">{m.ref}</span>{(m.recordedPath || m.foundPath) && <span className="text-xs text-gray-500">recorded {m.recordedPath ?? "?"}, found {m.foundPath ?? "?"}</span>}</li>)}
+                        {r.unexpected.map((m) => <li key={m.itemId} className="flex flex-wrap items-center gap-2 px-4 py-2"><span className="w-24 text-xs font-semibold text-red-700">Unexpected</span><span className="font-mono text-xs">{m.ref}</span><span className="text-xs text-gray-500">{[m.status && ITEM_STATUS_LABEL[m.status], m.recordedPath && `recorded at ${m.recordedPath}`, m.foundPath && `found ${m.foundPath}`].filter(Boolean).join("; ")}</span></li>)}
                     </ul>
                 )}
                 <p className="px-4 pb-3 text-xs text-[#6b7280]">Nothing is changed automatically. Move misplaced items with Put away & move, and open an exception for anything missing or unexpected.</p>

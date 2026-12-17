@@ -5,8 +5,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { deflateSync } from "node:zlib";
 
-const STORE_ADMIN = "0200000010";
-const STOREKEEPER = "0200000011";
+const STORE_ADMIN = "0200000020";
+const STOREKEEPER = "0200000021";
 
 /** A tiny valid PNG (4×4 orange) so the photo picker has a real image to shrink. */
 const png = (() => {

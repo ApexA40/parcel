@@ -188,4 +188,66 @@ describe("sample phone provider", () => {
         expect(audio instanceof Blob).toBe(true);
         await agent.post(`/tasks/${cb.id}/release`, {});
     });
+
+    it("a missed caller is called back on the number they rang; other calls show the station's main number", async () => {
+        const lines = (await admin.get("/phone-lines")).data;
+        // The seeded caller who left a voicemail rang the customer-service line, not the main one.
+        const cb = (await agent.get("/queue")).data.items.find((t: any) => t.kind === "CALLBACK" && t.hasVoicemail && t.callId);
+        expect(cb).toBeTruthy();
+        const rang = (await admin.get(`/calls/${cb.callId}`)).data;
+        expect(rang.lineLabel).toBe("Customer service");
+        await agent.post(`/tasks/${cb.id}/claim`, {});
+        const c = (await agent.post("/calls/outbound", { taskId: cb.id })).data;
+        expect(c.lineId).toBe(rang.lineId);
+        expect(c.fromNumber).toBe(rang.toNumber);
+        await agent.post(`/calls/${c.id}/hangup`, {});
+        await agent.post(`/tasks/${cb.id}/attempt`, { startedAt: 1, endedAt: 2, disposition: "NO_ANSWER", fields: {}, callId: c.id });
+
+        const own = (await admin.post("/calls/outbound", { phone: "0241234561" })).data;
+        // No station number of its own is the main one, so the company's main number shows.
+        const main = lines.find((l: any) => !l.officeId && l.isDefault);
+        expect(own.fromNumber).toBe(main.number);
+        expect(own.lineLabel).toBe("Main line");
+        await admin.post(`/calls/${own.id}/hangup`, {});
+    }, 15_000);
+
+    it("HQ adds, edits and removes station numbers; the company keeps one main number, a station at most one", async () => {
+        expect((await err(agent.get("/phone-lines"))).status).toBe(403);
+        const lines = (await admin.get("/phone-lines")).data;
+        const company = lines.filter((l: any) => !l.officeId);
+        expect(company).toHaveLength(1);
+        expect(company[0]).toMatchObject({ isDefault: true, label: "Main line" });
+        const officeId = lines.find((l: any) => l.officeId).officeId;
+        expect(lines.filter((l: any) => l.officeId === officeId)).toHaveLength(1);
+
+        const bad = await admin.post("/phone-lines", { officeId, number: lines[0].number, label: "Copy", inboundEnabled: true, outboundEnabled: true }).catch((e) => e.response);
+        expect(bad.status).toBe(400);
+        expect(bad.data.data.number).toMatch(/already uses/);
+
+        const added = (await admin.post("/phone-lines", { officeId, number: "024 299 0001", label: "Rider desk", inboundEnabled: true, outboundEnabled: true, isDefault: false })).data;
+        expect(added.isDefault).toBe(false);
+        const made = (await admin.put(`/phone-lines/${added.id}`, { ...added, isDefault: true })).data;
+        expect(made.isDefault).toBe(true);
+        const now = (await admin.get("/phone-lines")).data.filter((l: any) => l.officeId === officeId);
+        expect(now.filter((l: any) => l.isDefault).map((l: any) => l.id)).toEqual([added.id]);
+
+        await admin.delete(`/phone-lines/${added.id}`);
+        const all = (await admin.get("/phone-lines")).data;
+        const after = all.filter((l: any) => l.officeId === officeId);
+        expect(after).toHaveLength(1);
+        // The station has no main number of its own again; it uses the company's, which never moved.
+        expect(after.filter((l: any) => l.isDefault)).toHaveLength(0);
+        expect(all.filter((l: any) => !l.officeId && l.isDefault)).toHaveLength(1);
+    });
+
+    it("incoming calls take turns between a station's numbers, and say which one was rung", async () => {
+        demo.ringMe({ phone: "0249990011", afterHours: true });
+        demo.ringMe({ phone: "0249990012", afterHours: true });
+        const rung = (await admin.get("/calls", { params: { direction: "INBOUND" } })).data
+            .filter((c: any) => ["0249990011", "0249990012"].includes(c.customerPhone))
+            .map((c: any) => `${c.lineLabel} ${c.toNumber}`);
+        expect(rung).toHaveLength(2);
+        expect(rung[0]).not.toBe(rung[1]);
+        expect(rung.every((v: string) => /^(Main line|Customer service) 0/.test(v))).toBe(true);
+    });
 });

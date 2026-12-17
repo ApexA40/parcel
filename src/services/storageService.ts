@@ -7,6 +7,9 @@ import axios, { type AxiosInstance } from "axios";
 import API_BASE_URL from "../config/api";
 import authService from "./authService";
 import type { Result } from "./fleetService";
+import {
+    bookingIn, countIn, customerIn, dashboardIn, incidentIn, itemIn, lookupIn, overrideIn, pageIn, photoIn, publicReceiptIn, receiptIn, releaseOut, reportIn, withCustomerOut,
+} from "./storageAdapt";
 import type {
     Authorisation, BookingStatus, Condition, Consent, CustodyEvent, CustomerInput, IncidentCategory, IncidentStatus, ItemCategory, ItemStatus,
     LocationKind, OperatingModel, OverrideKind, Payment, PhotoKind, PhotoRef, ReleaseInput, Severity, Size, StorageKpis, StorageLocation, StoragePolicy, StorageRole,
@@ -143,6 +146,8 @@ export interface Incident {
     resolution?: string | null;
     resolvedAt?: number | null;
     resolvedByName?: string | null;
+    closedAt?: number | null;
+    closedByName?: string | null;
 }
 
 export interface Override {
@@ -183,9 +188,10 @@ export interface CountSession {
 }
 export interface CountReport {
     matched: number;
-    missing: { itemId: string; ref: string; locationPath: string }[];
-    misplaced: { itemId: string; ref: string; recordedPath: string; foundPath: string }[];
-    unexpected: { itemId: string; ref: string; status: ItemStatus; recordedPath: string; foundPath: string }[];
+    /** Paths and status are null when the server doesn't send them (see the backend review). */
+    missing: { itemId: string; ref: string; locationPath: string | null }[];
+    misplaced: { itemId: string; ref: string; recordedPath: string | null; foundPath: string | null }[];
+    unexpected: { itemId: string; ref: string; status?: ItemStatus | null; recordedPath: string | null; foundPath: string | null }[];
 }
 
 export interface StaffMember {
@@ -281,6 +287,9 @@ const failure = (e: any, publicCall = false): Result<never> => {
     return { success: false, status, message: body?.message || "Something went wrong.", fieldErrors };
 };
 
+/** Applies a response translation (storageAdapt) to a successful result. */
+const as = <T,>(f: (x: any) => any) => (r: Result<any>): Result<T> => (r.success ? { success: true, data: f(r.data) as T } : r);
+
 const unwrap = (d: any) => (d && typeof d === "object" && !Array.isArray(d) && "data" in d && ("message" in d || "success" in d) ? d.data : d);
 
 class StorageService {
@@ -310,33 +319,33 @@ class StorageService {
     };
 
     // Dashboard and lookup
-    dashboard = (facilityId?: string) => this.call<Dashboard>("get", "/dashboard", undefined, { facilityId });
+    dashboard = (facilityId?: string) => this.call<Dashboard>("get", "/dashboard", undefined, { facilityId }).then(as<Dashboard>(dashboardIn));
     /** Scan or type anything: QR token, item ref, booking ref, phone, student ID or name. */
-    lookup = (q: string, facilityId?: string) => this.call<LookupResult>("get", "/lookup", undefined, { q, facilityId });
+    lookup = (q: string, facilityId?: string) => this.call<LookupResult>("get", "/lookup", undefined, { q, facilityId }).then(as<LookupResult>(lookupIn));
 
     // Customers
-    findCustomers = (q: string) => this.call<Customer[]>("get", "/customers", undefined, { q });
+    findCustomers = (q: string) => this.call<Customer[]>("get", "/customers", undefined, { q }).then(as<Customer[]>((l) => (Array.isArray(l) ? l.map(customerIn) : l)));
 
     // Bookings
     listBookings = (p: { facilityId?: string; status?: BookingStatus | "OPEN"; due?: "soon" | "overdue" | "abandoned"; q?: string; page?: number } = {}) =>
-        this.call<{ items: Booking[]; total: number }>("get", "/bookings", undefined, p);
-    getBooking = (id: string) => this.call<BookingDetail>("get", `/bookings/${id}`);
-    createBooking = (b: NewBooking) => this.call<BookingDetail>("post", "/bookings", b);
-    updateBooking = (id: string, b: { dueAt?: number; notes?: string; customer?: Partial<CustomerInput> }) => this.call<BookingDetail>("put", `/bookings/${id}`, b);
-    cancelBooking = (id: string, reason: string) => this.call<BookingDetail>("post", `/bookings/${id}/cancel`, { reason });
+        this.call<{ items: Booking[]; total: number }>("get", "/bookings", undefined, p).then(as<{ items: Booking[]; total: number }>((x) => pageIn(x, bookingIn)));
+    getBooking = (id: string) => this.call<BookingDetail>("get", `/bookings/${id}`).then(as<BookingDetail>(bookingIn));
+    createBooking = (b: NewBooking) => this.call<BookingDetail>("post", "/bookings", withCustomerOut(b)).then(as<BookingDetail>(bookingIn));
+    updateBooking = (id: string, b: { dueAt?: number; notes?: string; customer?: Partial<CustomerInput> }) => this.call<BookingDetail>("put", `/bookings/${id}`, withCustomerOut(b)).then(as<BookingDetail>(bookingIn));
+    cancelBooking = (id: string, reason: string) => this.call<BookingDetail>("post", `/bookings/${id}/cancel`, { reason }).then(as<BookingDetail>(bookingIn));
     resendReceipt = (id: string) => this.call<{ sentTo: string }>("post", `/bookings/${id}/receipt/send`, {});
     addPayment = (id: string, p: { amount: number; method: Payment["method"]; reference?: string; note?: string; overrideId?: string | null }) => this.call<Payment>("post", `/bookings/${id}/payments`, p);
 
     // Items
     /** size: page size, up to 5000 for exports (default 50). */
     listItems = (p: { facilityId?: string; status?: ItemStatus; locationId?: string; q?: string; incomplete?: boolean; page?: number; size?: number } = {}) =>
-        this.call<{ items: Item[]; total: number }>("get", "/items", undefined, p);
-    getItem = (id: string) => this.call<Item & { events: CustodyEvent[] }>("get", `/items/${id}`);
+        this.call<{ items: Item[]; total: number }>("get", "/items", undefined, p).then(as<{ items: Item[]; total: number }>((x) => pageIn(x, itemIn)));
+    getItem = (id: string) => this.call<Item & { events: CustodyEvent[] }>("get", `/items/${id}`).then(as<Item & { events: CustodyEvent[] }>(itemIn));
     /** Receive an EXPECTED item (pre-booked online) at the counter. */
-    receiveItem = (id: string, r: { condition: Condition; photoIds: string[]; sealNumber?: string }) => this.call<Item>("post", `/items/${id}/receive`, r);
-    move = (id: string, m: { toLocationId: string; scannedCode?: string; note?: string; countId?: string | null }) => this.call<Item>("post", `/items/${id}/move`, m);
-    setStatus = (id: string, s: { status: ItemStatus; reason: string; overrideId?: string | null }) => this.call<Item>("post", `/items/${id}/status`, s);
-    addItemPhoto = (id: string, photoId: string) => this.call<Item>("post", `/items/${id}/photos`, { photoId });
+    receiveItem = (id: string, r: { condition: Condition; photoIds: string[]; sealNumber?: string }) => this.call<Item>("post", `/items/${id}/receive`, r).then(as<Item>(itemIn));
+    move = (id: string, m: { toLocationId: string; scannedCode?: string; note?: string; countId?: string | null }) => this.call<Item>("post", `/items/${id}/move`, m).then(as<Item>(itemIn));
+    setStatus = (id: string, s: { status: ItemStatus; reason: string; overrideId?: string | null }) => this.call<Item>("post", `/items/${id}/status`, s).then(as<Item>(itemIn));
+    addItemPhoto = (id: string, photoId: string) => this.call<Item>("post", `/items/${id}/photos`, { photoId }).then(as<Item>(itemIn));
     /** Corrects a wrong event by adding a new one; the original stays (BR-08). */
     correct = (id: string, c: { eventId: string; note: string; locationId?: string | null }) => this.call<CustodyEvent>("post", `/items/${id}/corrections`, c);
     labelsPrinted = (itemIds: string[]) => this.call<{ count: number }>("post", "/labels/printed", { itemIds });
@@ -347,8 +356,8 @@ class StorageService {
             const form = new FormData();
             form.append("file", file);
             form.append("kind", kind);
-            const r = await this.c.post("/photos", form, { headers: { "Content-Type": "multipart/form-data" }, timeout: 60000 });
-            return { success: true, data: unwrap(r.data) };
+            const r = await this.c.post("/photos", form, { params: { kind }, headers: { "Content-Type": "multipart/form-data" }, timeout: 60000 });
+            return { success: true, data: photoIn(unwrap(r.data)) as PhotoRef & { url: string } };
         } catch (e) {
             return failure(e);
         }
@@ -361,30 +370,32 @@ class StorageService {
     revokeAuthorisation = (id: string, reason: string) => this.call<Authorisation>("post", `/authorisations/${id}/revoke`, { reason });
     /** Sends a one-time code to the student's registered phone (never to a number typed at the counter). */
     sendOtp = (bookingId: string) => this.call<{ sentTo: string; expiresAt: number }>("post", `/bookings/${bookingId}/release/otp`, {});
-    release = (bookingId: string, r: ReleaseInput) => this.call<{ receipt: Receipt; booking: BookingDetail }>("post", `/bookings/${bookingId}/release`, r);
-    reverseRelease = (itemId: string, r: { reason: string; overrideId: string }) => this.call<Item>("post", `/items/${itemId}/reverse-release`, r);
+    release = (bookingId: string, r: ReleaseInput) => this.call<{ receipt: Receipt; booking: BookingDetail }>("post", `/bookings/${bookingId}/release`, releaseOut(r)).then(as<{ receipt: Receipt; booking: BookingDetail }>((x) => ({ ...x, receipt: receiptIn(x?.receipt), booking: bookingIn(x?.booking) })));
+    reverseRelease = (itemId: string, r: { reason: string; overrideId: string }) => this.call<Item>("post", `/items/${itemId}/reverse-release`, r).then(as<Item>(itemIn));
 
     // Overrides
-    listOverrides = (p: { status?: Override["status"]; facilityId?: string } = {}) => this.call<Override[]>("get", "/overrides", undefined, p);
-    requestOverride = (o: { kind: OverrideKind; bookingId?: string | null; itemIds: string[]; reason: string }) => this.call<Override>("post", "/overrides", o);
-    decideOverride = (id: string, d: { approve: boolean; note: string }) => this.call<Override>("post", `/overrides/${id}/decision`, d);
+    listOverrides = (p: { status?: Override["status"]; facilityId?: string } = {}) => this.call<Override[]>("get", "/overrides", undefined, p).then(as<Override[]>((l) => (Array.isArray(l) ? l.map(overrideIn) : l)));
+    requestOverride = (o: { kind: OverrideKind; bookingId?: string | null; itemIds: string[]; reason: string }) => this.call<Override>("post", "/overrides", o).then(as<Override>(overrideIn));
+    decideOverride = (id: string, d: { approve: boolean; note: string }) => this.call<Override>("post", `/overrides/${id}/decision`, d).then(as<Override>(overrideIn));
 
     // Exceptions
-    listIncidents = (p: { facilityId?: string; status?: IncidentStatus | "ACTIVE"; category?: IncidentCategory } = {}) => this.call<Incident[]>("get", "/incidents", undefined, p);
-    getIncident = (id: string) => this.call<Incident>("get", `/incidents/${id}`);
-    openIncident = (i: { category: IncidentCategory; description: string; itemIds: string[]; bookingId?: string | null; evidencePhotoIds: string[] }) => this.call<Incident>("post", "/incidents", i);
-    incidentAction = (id: string, a: { note: string; evidencePhotoIds?: string[]; status?: "INVESTIGATING" }) => this.call<Incident>("post", `/incidents/${id}/actions`, a);
-    resolveIncident = (id: string, r: { resolution: string; itemStatus: ItemStatus; locationId?: string | null }) => this.call<Incident>("post", `/incidents/${id}/resolve`, r);
+    listIncidents = (p: { facilityId?: string; status?: IncidentStatus | "ACTIVE"; category?: IncidentCategory } = {}) => this.call<Incident[]>("get", "/incidents", undefined, p).then(as<Incident[]>((l) => (Array.isArray(l) ? l.map(incidentIn) : l)));
+    getIncident = (id: string) => this.call<Incident>("get", `/incidents/${id}`).then(as<Incident>(incidentIn));
+    openIncident = (i: { category: IncidentCategory; description: string; itemIds: string[]; bookingId?: string | null; evidencePhotoIds: string[] }) => this.call<Incident>("post", "/incidents", i).then(as<Incident>(incidentIn));
+    incidentAction = (id: string, a: { note: string; evidencePhotoIds?: string[]; status?: "INVESTIGATING" }) => this.call<Incident>("post", `/incidents/${id}/actions`, a).then(as<Incident>(incidentIn));
+    /** Files a resolved exception away (backend addition: RESOLVED → CLOSED). */
+    closeIncident = (id: string) => this.call<Incident>("post", `/incidents/${id}/close`, {}).then(as<Incident>(incidentIn));
+    resolveIncident = (id: string, r: { resolution: string; itemStatus: ItemStatus; locationId?: string | null }) => this.call<Incident>("post", `/incidents/${id}/resolve`, r).then(as<Incident>(incidentIn));
 
     // Stock counts
-    listCounts = (facilityId?: string) => this.call<CountSession[]>("get", "/counts", undefined, { facilityId });
-    startCount = (c: { facilityId: string; locationIds: string[] }) => this.call<CountSession>("post", "/counts", c);
-    getCount = (id: string) => this.call<CountSession>("get", `/counts/${id}`);
-    countScan = (id: string, s: { code: string; locationId: string }) => this.call<CountSession & { last: { ref: string; note: string | null } }>("post", `/counts/${id}/scan`, s);
-    finishCount = (id: string) => this.call<CountSession>("post", `/counts/${id}/finish`, {});
+    listCounts = (facilityId?: string) => this.call<CountSession[]>("get", "/counts", undefined, { facilityId }).then(as<CountSession[]>((l) => (Array.isArray(l) ? l.map(countIn) : l)));
+    startCount = (c: { facilityId: string; locationIds: string[] }) => this.call<CountSession>("post", "/counts", c).then(as<CountSession>(countIn));
+    getCount = (id: string) => this.call<CountSession>("get", `/counts/${id}`).then(as<CountSession>(countIn));
+    countScan = (id: string, s: { code: string; locationId: string }) => this.call<CountSession & { last: { ref: string; note: string | null } }>("post", `/counts/${id}/scan`, s).then(as<CountSession & { last: { ref: string; note: string | null } }>(countIn));
+    finishCount = (id: string) => this.call<CountSession>("post", `/counts/${id}/finish`, {}).then(as<CountSession>(countIn));
 
     // Reports, exports and audit
-    report = (kind: ReportKind, p: { facilityId?: string; from: number; to: number }) => this.call<ReportResult>("get", `/reports/${kind}`, undefined, p);
+    report = (kind: ReportKind, p: { facilityId?: string; from: number; to: number }) => this.call<ReportResult>("get", `/reports/${kind}`, undefined, p).then(as<ReportResult>(reportIn));
     /** Records the export in the audit log and checks the user may export; call before downloading. */
     logExport = (e: { report: string; facilityId?: string; from?: number; to?: number; rows: number }) => this.call<{ allowed: boolean }>("post", "/exports", e);
     audit = (p: { from: number; to: number; actor?: string; action?: string; page?: number }) => this.call<{ items: AuditEntry[]; total: number }>("get", "/audit", undefined, p);
@@ -405,7 +416,7 @@ class StorageService {
     async publicReceipt(token: string): Promise<Result<PublicReceipt>> {
         try {
             const r = await this.pub.get(`/receipts/${encodeURIComponent(token)}`);
-            return { success: true, data: unwrap(r.data) };
+            return { success: true, data: publicReceiptIn(unwrap(r.data)) };
         } catch (e) {
             return failure(e, true);
         }

@@ -1,4 +1,5 @@
 import { MODULE_HOME, MODULE_LABEL, MODULES, canOpen, userModules, type Module, type ModuleUser } from "./modules";
+import { TICKETING_ROLES, rolesOf, ticketingHome } from "./ticketingRules";
 
 /**
  * Where a user lands after logging in: their role's usual page if they may open it, otherwise the first
@@ -23,7 +24,10 @@ export const usualHome = (role: string, user?: ModuleUser | null, ccLive = false
         case "CALLER": return ccLive && canOpen(user, role, "/cc/workspace") ? "/cc/workspace" : "/delivery/call-center";
         case "RIDER": return "/rider/dashboard";
         case "STORAGE": return "/storage/dashboard";
-        default: return "/parcel/intake";
+        default:
+            // Ticketing Hub staff start on their own ticketing page.
+            if ((TICKETING_ROLES as readonly string[]).includes(role)) return ticketingHome(rolesOf({ role, roles: (user as { roles?: string[] } | null | undefined)?.roles }));
+            return "/parcel/intake";
     }
 };
 

@@ -575,12 +575,14 @@ class FrontdeskService {
      * Assign parcels to a rider. `parcelIds` are in planned stop order; `routePlan` is the plan
      * the manager confirmed (new backend field, docs/BACKEND_HANDOFF.md Part F).
      */
-    async assignParcelsToRider(riderId: string, parcelIds: string[], routePlan?: AssignmentRoutePlan): Promise<ApiResponse> {
+    async assignParcelsToRider(riderId: string, parcelIds: string[], routePlan?: AssignmentRoutePlan, overrideReason?: string): Promise<ApiResponse> {
         try {
             const response = await this.apiClient.post<{ message: string }>('/assign-parcels', {
                 riderId,
                 parcelIds,
                 ...(routePlan ? { routePlan } : {}),
+                // Fleet rule "Warn only": why the manager assigned a rider who isn't cleared to ride.
+                ...(overrideReason ? { overrideReason } : {}),
             });
             return {
                 success: true,

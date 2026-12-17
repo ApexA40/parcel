@@ -19,4 +19,10 @@ describe("homePathFor", () => {
         expect(homePathFor("ADMIN", { products: ["HR"] })).toBe("/hr/dashboard");
         expect(homePathFor("RIDER", { products: ["STORAGE"] })).toBe("/no-access");
     });
+
+    it("sends Ticketing Hub staff to their own ticketing page", () => {
+        expect(homePathFor("STATION_MASTER", { products: ["PARCEL"], modules: ["PARCEL"] })).toBe("/ticketing/trips");
+        expect(homePathFor("TICKET_OFFICER", { roles: ["BOARDING_OFFICER"] } as never)).toBe("/ticketing/overview");
+        expect(homePathFor("BOARDING_OFFICER", null)).toBe("/ticketing/boarding");
+    });
 });
