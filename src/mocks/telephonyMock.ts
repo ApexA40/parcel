@@ -12,7 +12,7 @@
  * - events go to the app through `sampleBus` instead of a WebSocket.
  */
 import {
-    canMove, isEnded, isGhanaNumber, isGhanaMobile, isLive, isOutcomeMismatch, lineProblems, pickOutboundLine, sampleResult, SAMPLE_RING_MS, TELEPHONY_DEFAULTS,
+    canMove, inboundLinesFor, isEnded, isGhanaNumber, isGhanaMobile, isLive, isOutcomeMismatch, lineProblems, pickOutboundLine, sampleResult, SAMPLE_RING_MS, TELEPHONY_DEFAULTS,
     type AgentDevice, type Call, type CallEvent, type CallFigures, type CallStatus, type PhoneLine,
 } from "../utils/ccCalls";
 import { DAY_MS, HOUR_MS, MIN_MS, normPhone, withinCallingHours, type AgentStatus, type CcSettings, type CcTask, type Interaction, type TaskKind, type Ticket } from "../utils/ccRules";
@@ -94,16 +94,16 @@ export const createTelephony = (d: TelephonyDeps) => {
 
     const deviceOf = (agentId: string): AgentDevice => devices.get(agentId) ?? { mode: "BROWSER", phone: null };
     const agent = (agentId?: string | null) => S.agents.find((a) => a.agentId === agentId);
-    // Two numbers per station. Incoming calls take turns between a station's numbers.
-    const lines: PhoneLine[] = ctx.offices.flatMap((o, i) => {
-        const n = String(i + 1).padStart(2, "0");
-        const base = { officeId: o.id, provider: "sample", inboundEnabled: true, outboundEnabled: true };
-        return [
-            { ...base, id: `line-${o.id}`, number: `030 2${n} 4400`, label: "Main line", isDefault: true },
-            { ...base, id: `line-${o.id}-care`, number: `055 2${n} 4401`, label: "Customer service", isDefault: false },
-        ];
-    });
-    const lineView = (l: PhoneLine): PhoneLine => ({ ...l, officeName: officeName(l.officeId) });
+    // The company's main number serves every station; each station also has a customer service number of its own.
+    // Incoming calls take turns between the numbers a caller's station answers on.
+    const lines: PhoneLine[] = [
+        { id: "line-main", officeId: null, number: "030 220 4400", label: "Main line", provider: "sample", inboundEnabled: true, outboundEnabled: true, isDefault: true },
+        ...ctx.offices.map((o, i): PhoneLine => ({
+            id: `line-${o.id}-care`, officeId: o.id, number: `055 2${String(i + 1).padStart(2, "0")} 4401`, label: "Customer service",
+            provider: "sample", inboundEnabled: true, outboundEnabled: true, isDefault: false,
+        })),
+    ];
+    const lineView = (l: PhoneLine): PhoneLine => ({ ...l, officeName: l.officeId ? officeName(l.officeId) : "Whole company" });
     let ringTurn = 0;
     const stamp = (c: Call) => { c.updatedAt = Math.max(Date.now(), c.updatedAt + 1); };
     const emit = (type: CallEvent["type"], c: Call) => sampleBus.emit({ type, at: Date.now(), call: c });
@@ -201,10 +201,10 @@ export const createTelephony = (d: TelephonyDeps) => {
         const spent = calls.filter((c) => c.createdAt >= Date.now() - (Date.now() % DAY_MS)).reduce((s, c) => s + (c.cost ?? 0), 0);
         if (cap && spent >= cap) fail(409, "Today's call budget is used up. Ask an admin.");
         const officeId = task?.officeId ?? ticket?.officeId ?? (who.officeScope ?? ctx.homeOfficeId);
-        // Call back on the number the customer called, else the station's main number.
+        // Call back on the number the customer called, else the station's own main number, else the company's.
         const calledOn = task?.callId ? calls.find((x) => x.id === task!.callId)?.lineId
             : ticket ? calls.find((x) => x.direction === "INBOUND" && x.ticketId === ticket!.id)?.lineId : null;
-        const line = pickOutboundLine(lines, officeId, calledOn) ?? fail(409, "This station has no number for outgoing calls. Ask HQ to add one.");
+        const line = pickOutboundLine(lines, officeId, calledOn) ?? fail(409, "There's no number for outgoing calls. Ask HQ to add the company's main number.");
         const dev = deviceOf(who.id);
         const now = Date.now();
         const c: Call = {
@@ -348,12 +348,12 @@ export const createTelephony = (d: TelephonyDeps) => {
         const parcels = ctx.parcels.filter((x) => normPhone(x.recieverPhoneNumber) === p || normPhone(x.senderPhoneNumber ?? "") === p);
         const latest = parcels.find((x) => !x.delivered) ?? parcels[0];
         const ticket = S.tickets.find((t) => t.phone === p && !["RESOLVED", "CLOSED"].includes(t.status));
-        const home = latest?.officeId ?? ctx.homeOfficeId;
-        const open = lines.filter((l) => l.inboundEnabled);
-        const choices = open.filter((l) => l.officeId === home).length ? open.filter((l) => l.officeId === home) : open;
+        // The station comes from the caller: their open complaint, else their latest parcel (telephony spec 5, step 1).
+        const home = ticket?.officeId ?? latest?.officeId ?? ctx.homeOfficeId;
+        const choices = inboundLinesFor(lines, home);
         const line = choices.length ? choices[ringTurn++ % choices.length] : null;
-        if (!line) return; // no station number takes calls: the provider would refuse it
-        const officeId = line.officeId;
+        if (!line) return; // no number takes calls: the provider would refuse it
+        const officeId = line.officeId ?? home;
         const now = Date.now();
         const c: Call = {
             id: id("call"), provider: "sample", providerCallId: id("CA"), direction: "INBOUND", status: "QUEUED", officeId, officeName: officeName(officeId),
@@ -468,10 +468,10 @@ export const createTelephony = (d: TelephonyDeps) => {
         return toneWav(match[2] === "voicemail" ? 3 : 2, match[2] === "voicemail" ? 520 : 440);
     });
     on("get", new RegExp(`${BASE}/calls/([^/]+)$`), ({ match, config }) => mine(match[1], whoFrom(config)));
-    // Station numbers: HQ only. A station has one main number; choosing another moves it.
-    const hq = (config: any) => { if (!whoFrom(config).isAdmin) fail(403, "Only HQ manages station numbers."); };
+    // Phone numbers: HQ only. The company has one main number, and each station at most one of its own; choosing another moves it.
+    const hq = (config: any) => { if (!whoFrom(config).isAdmin) fail(403, "Only HQ manages phone numbers."); };
     const checkLine = (l: PhoneLine) => {
-        if (!ctx.offices.some((o) => o.id === l.officeId)) fail(400, "Choose the station.", { officeId: "Choose the station." });
+        if (l.officeId && !ctx.offices.some((o) => o.id === l.officeId)) fail(400, "Choose the station.", { officeId: "Choose the station." });
         const e = lineProblems(l, lines);
         const first = Object.values(e)[0];
         if (first) fail(400, first, e as Record<string, string>);
@@ -479,14 +479,15 @@ export const createTelephony = (d: TelephonyDeps) => {
     const settleMain = (l: PhoneLine) => {
         const mine = lines.filter((x) => x.officeId === l.officeId);
         if (l.isDefault) mine.forEach((x) => { if (x.id !== l.id) x.isDefault = false; });
-        else if (!mine.some((x) => x.isDefault)) {
+        // Only the company group must always have a main number; a station without one uses the company's.
+        else if (!l.officeId && !mine.some((x) => x.isDefault)) {
             // Prefer another number, so unticking "main" on one line moves it rather than bouncing back.
             const next = mine.find((x) => x.id !== l.id && x.outboundEnabled) ?? mine.find((x) => x.outboundEnabled);
             if (next) next.isDefault = true;
         }
     };
     const lineBody = (b: any): Omit<PhoneLine, "id"> => ({
-        officeId: String(b?.officeId ?? ""), number: String(b?.number ?? "").trim(), label: String(b?.label ?? "").trim(), provider: "sample",
+        officeId: b?.officeId ? String(b.officeId) : null, number: String(b?.number ?? "").trim(), label: String(b?.label ?? "").trim(), provider: "sample",
         inboundEnabled: !!b?.inboundEnabled, outboundEnabled: !!b?.outboundEnabled, isDefault: !!b?.isDefault,
     });
     on("get", new RegExp(`${BASE}/phone-lines$`), ({ config }) => {
@@ -496,7 +497,7 @@ export const createTelephony = (d: TelephonyDeps) => {
     on("post", new RegExp(`${BASE}/phone-lines$`), ({ body, config }) => {
         hq(config);
         const l: PhoneLine = { id: id("line"), ...lineBody(body) };
-        if (!lines.some((x) => x.officeId === l.officeId && x.isDefault) && l.outboundEnabled) l.isDefault = true;
+        if (!l.officeId && !lines.some((x) => !x.officeId && x.isDefault) && l.outboundEnabled) l.isDefault = true;
         checkLine(l);
         lines.push(l);
         settleMain(l);
@@ -520,7 +521,7 @@ export const createTelephony = (d: TelephonyDeps) => {
         const l = lines[i];
         if (calls.some((c) => c.lineId === l.id && isLive(c))) fail(409, "A call is on this number. Remove it when the call ends.");
         lines.splice(i, 1);
-        if (l.isDefault) { const next = lines.find((x) => x.officeId === l.officeId && x.outboundEnabled); if (next) next.isDefault = true; }
+        if (l.isDefault && !l.officeId) { const next = lines.find((x) => !x.officeId && x.outboundEnabled); if (next) next.isDefault = true; }
         return { ok: true };
     });
 
@@ -560,10 +561,10 @@ export const createTelephony = (d: TelephonyDeps) => {
         },
         /** Sample history: calls behind the seeded interactions, a recording, an outcome mismatch and a voicemail. */
         seed() {
-            /** The station number a past call used: outgoing on the main line, incoming on either. */
+            /** The number a past call used: outgoing as an outgoing call would now, incoming on any the station answers on. */
             const numbers = (officeId: string, direction: Call["direction"], customer: string, k: number): Partial<Call> => {
-                const mine = lines.filter((l) => l.officeId === officeId);
-                const l = direction === "OUTBOUND" ? mine.find((x) => x.isDefault) : mine[k % mine.length];
+                const mine = inboundLinesFor(lines, officeId);
+                const l = direction === "OUTBOUND" ? pickOutboundLine(lines, officeId) : mine[k % mine.length];
                 if (!l) return {};
                 return { lineId: l.id, lineLabel: l.label, ...(direction === "OUTBOUND" ? { fromNumber: l.number, toNumber: customer } : { fromNumber: customer, toNumber: l.number }) };
             };

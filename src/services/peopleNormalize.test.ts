@@ -22,6 +22,15 @@ describe("HR records from the server", () => {
         expect(nobody.attendees[0].attended).toBe(false);
     });
 
+    it("reads the server's own attendee list: not marked until attendanceRecordedAt is set", () => {
+        const server = { id: "s3", date: 1765670400000, employeeIds: ["e1", "e2"], attended: [], attendanceRecordedAt: null,
+            attendees: [{ employeeId: "e1", name: "Ama Mensah", attended: false }, { employeeId: "e2", name: "Kojo Badu", attended: false }] };
+        expect(normalizeSession(server, n).attendees.map((a) => a.attended)).toEqual([null, null]);
+        const taken = { ...server, attended: ["e2"], attendanceRecordedAt: 1765700000000,
+            attendees: [{ employeeId: "e1", name: "Ama Mensah", attended: false }, { employeeId: "e2", name: "Kojo Badu", attended: true }] };
+        expect(normalizeSession(taken, n).attendees.map((a) => a.attended)).toEqual([false, true]);
+    });
+
     it("leaves a session alone when the server already sends attendees", () => {
         const s = { id: "s1", date: 5, attendees: [{ employeeId: "e1", name: "From server", attended: true }], officeName: "Server office" };
         expect(normalizeSession(s, n)).toEqual(s);

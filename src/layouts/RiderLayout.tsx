@@ -3,6 +3,7 @@ import { RouteSuspense } from "../components/RouteSuspense";
 import { useNavigate, useLocation } from "react-router-dom";
 import { LogOut, Package, History, Wallet, Fuel, Building2, Mail, Bike, MapPinOff, RefreshCw, UserRound, ChevronRight } from "lucide-react";
 import { useStation } from "../contexts/StationContext";
+import { canOpen } from "../utils/modules";
 import { UpdateNotificationPopup } from "../components/UpdateNotificationPopup";
 import { BottomSheet, initials } from "../components/rider/RiderUI";
 import riderService, { RiderStatus } from "../services/riderService";
@@ -330,14 +331,14 @@ export const RiderLayout: React.FC<RiderLayoutProps> = ({ children }) => {
                         </div>
                     )}
                 </div>
-                <button
+                {canOpen(currentUser, "RIDER", "/rider/me") && <button
                     onClick={() => { setProfileOpen(false); goTab("/rider/me"); }}
                     className="mt-4 w-full h-12 rounded-2xl bg-gray-50 px-4 text-sm font-semibold flex items-center gap-3 active:scale-[0.99]"
                 >
                     <UserRound className="w-4 h-4 text-gray-500" />
                     <span className="flex-1 text-left">My HR: leave, training, attendance</span>
                     <ChevronRight className="w-4 h-4 text-gray-400" />
-                </button>
+                </button>}
                 <button
                     onClick={toggleOnline}
                     disabled={savingStatus}

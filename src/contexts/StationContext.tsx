@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useState } from "react";
 import authService from "../services/authService";
 
-export type UserRole = "SUPER_ADMIN" | "ADMIN" | "MANAGER" | "FRONTDESK" | "RIDER" | "CALLER" | "VENDOR"
+/** STORAGE = staff of a storage-only organisation (Storage Hub; their storage roles come from GET /api-storage/me). */
+export type UserRole = "SUPER_ADMIN" | "ADMIN" | "MANAGER" | "FRONTDESK" | "RIDER" | "CALLER" | "VENDOR" | "STORAGE"
     // Ticketing Hub staff (src/utils/ticketingRules.ts)
     | "STATION_MASTER" | "TICKET_OFFICER" | "BOARDING_OFFICER" | "TRANSPORT_DRIVER" | "FINANCE_OFFICER" | "AUDITOR";
 
@@ -34,6 +35,10 @@ interface User {
     roles?: string[];
     stationId?: string; // Optional for admin users
     office?: Office; // Office information from login
+    /** What the company uses: "PARCEL", "STORAGE" or both. Missing on older logins. */
+    products?: string[];
+    /** Modules this person was given; see src/utils/modules.ts. */
+    modules?: string[];
 }
 
 interface StationContextType {
@@ -55,7 +60,7 @@ const StationContext = createContext<StationContextType | undefined>(undefined);
 // Helper to normalize role
 export const normalizeRole = (role: string): UserRole => {
     const roleUpper = role?.toUpperCase().trim();
-    const validRoles: UserRole[] = ["SUPER_ADMIN", "ADMIN", "MANAGER", "FRONTDESK", "RIDER", "CALLER", "VENDOR",
+    const validRoles: UserRole[] = ["SUPER_ADMIN", "ADMIN", "MANAGER", "FRONTDESK", "RIDER", "CALLER", "VENDOR", "STORAGE",
         "STATION_MASTER", "TICKET_OFFICER", "BOARDING_OFFICER", "TRANSPORT_DRIVER", "FINANCE_OFFICER", "AUDITOR"];
 
     // Map old role names to new ones for backward compatibility
@@ -84,6 +89,9 @@ export const normalizeRole = (role: string): UserRole => {
         'CALL CENTER': 'CALLER',
         'VENDOR': 'VENDOR',
         'vendor': 'VENDOR',
+        'STORAGE': 'STORAGE',
+        'storage': 'STORAGE',
+        'STORAGE_STAFF': 'STORAGE',
     };
 
     // Check if role exists in mapping

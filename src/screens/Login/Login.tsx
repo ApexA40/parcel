@@ -22,7 +22,7 @@ import authService from "../../services/authService";
 import { isCompanyNotActivated } from "../../utils/companyActivation";
 import { isNativeApp } from "../../native/platform";
 import { CC_LIVE } from "../Contact/ccSections";
-import { TICKETING_ROLES, ticketingHome } from "../../utils/ticketingRules";
+import { homePathFor } from "../../utils/homePath";
 
 export const Login = (): JSX.Element => {
   const [showPassword, setShowPassword] = useState(false);
@@ -34,7 +34,7 @@ export const Login = (): JSX.Element => {
   const [capsLockOn, setCapsLockOn] = useState(false);
   const [phoneValid, setPhoneValid] = useState<boolean | null>(null);
   const navigate = useNavigate();
-  const { setUser, setStation, isAuthenticated, userRole } = useStation();
+  const { setUser, setStation, isAuthenticated, userRole, currentUser } = useStation();
   // In the Android rider app, the sign-in screen is the app's own (no website marketing or sign-up link).
   const native = isNativeApp();
 
@@ -48,25 +48,7 @@ export const Login = (): JSX.Element => {
   useEffect(() => {
     if (isAuthenticated && userRole) {
       const timer = setTimeout(() => {
-        if (userRole === "SUPER_ADMIN") {
-          navigate("/admin/dashboard", { replace: true });
-        } else if (userRole === "ADMIN") {
-          navigate("/admin/dashboard", { replace: true });
-        } else if (userRole === "MANAGER") {
-          navigate("/delivery/search", { replace: true });
-        } else if (userRole === "FRONTDESK") {
-          navigate("/parcel/search", { replace: true });
-        } else if (userRole === "CALLER") {
-          navigate(CC_LIVE ? "/cc/workspace" : "/delivery/call-center", { replace: true });
-        } else if (userRole === "RIDER") {
-          navigate("/rider/dashboard", { replace: true });
-        } else if (userRole === "VENDOR") {
-          navigate("/partner", { replace: true });
-        } else if ((TICKETING_ROLES as readonly string[]).includes(userRole)) {
-          navigate(ticketingHome([userRole]), { replace: true });
-        } else {
-          navigate("/parcel/intake", { replace: true });
-        }
+        navigate(homePathFor(userRole, currentUser, CC_LIVE), { replace: true });
       }, 100);
 
       return () => clearTimeout(timer);
@@ -167,6 +149,8 @@ export const Login = (): JSX.Element => {
           roles: userData.roles ?? [],
           stationId: userData.stationId,
           office: userData.office,
+          products: userData.products,
+          modules: userData.modules,
         });
 
         if (userData.stationId) {
@@ -185,25 +169,7 @@ export const Login = (): JSX.Element => {
         }
 
         redirectTimer.current = setTimeout(() => {
-          if (normalizedRole === "SUPER_ADMIN") {
-            navigate("/admin/dashboard", { replace: true });
-          } else if (normalizedRole === "ADMIN") {
-            navigate("/admin/dashboard", { replace: true });
-          } else if (normalizedRole === "MANAGER") {
-            navigate("/delivery/search", { replace: true });
-          } else if (normalizedRole === "FRONTDESK") {
-            navigate("/parcel/search", { replace: true });
-          } else if (normalizedRole === "CALLER") {
-            navigate(CC_LIVE ? "/cc/workspace" : "/delivery/call-center", { replace: true });
-          } else if (normalizedRole === "RIDER") {
-            navigate("/rider/dashboard", { replace: true });
-          } else if (normalizedRole === "VENDOR") {
-            navigate("/partner", { replace: true });
-          } else if ((TICKETING_ROLES as readonly string[]).includes(normalizedRole)) {
-            navigate(ticketingHome([normalizedRole, ...(userData.roles ?? [])]), { replace: true });
-          } else {
-            navigate("/parcel/intake", { replace: true });
-          }
+          navigate(homePathFor(normalizedRole, userData, CC_LIVE), { replace: true });
         }, 500);
       }
     } catch (err: any) {

@@ -128,7 +128,7 @@ test.describe("roles", () => {
         await openCc(page, "rules");
         await expect(page.getByText("These are set by HQ.")).toBeVisible();
         await expect(page.getByLabel("Calls from")).toBeDisabled();
-        await expect(page.getByText("Station phone numbers")).toHaveCount(0);
+        await expect(page.getByText("Phone numbers", { exact: true })).toHaveCount(0);
     });
 
     test("rules are editable for an admin", async ({ page }) => {
@@ -137,18 +137,23 @@ test.describe("roles", () => {
         await expect(page.getByLabel("Calls from")).toBeEnabled();
     });
 
-    test("HQ manages each station's phone numbers", async ({ page }) => {
+    test("HQ manages the company's number and each station's own numbers", async ({ page }) => {
         await login(page, "admin");
         await openCc(page, "rules");
-        await expect(page.getByText("Station phone numbers")).toBeVisible();
-        const station = page.getByRole("region").filter({ has: page.getByText("Main line") }).first();
-        await expect(station.getByText("Main", { exact: true })).toHaveCount(1);
+        await expect(page.getByText("Phone numbers", { exact: true })).toBeVisible();
+        // The company's main number serves every station.
+        const company = page.getByRole("region", { name: /Whole company/ });
+        await expect(company.getByText("Main line")).toBeVisible();
+        await expect(company.getByText("Main", { exact: true })).toHaveCount(1);
+        // A station's own number isn't its main one: it uses the company's.
+        const station = page.getByRole("region").filter({ has: page.getByText("Customer service") }).first();
+        await expect(station.getByText("Main", { exact: true })).toHaveCount(0);
         const stationName = (await station.getByRole("heading").textContent())!;
 
-        // Add a second outgoing number with a mistake first.
+        // Add a station number with a mistake first, and make it the station's own main number.
         await page.getByRole("button", { name: "Add a number" }).click();
         const dialog = page.getByRole("dialog");
-        await dialog.getByRole("combobox", { name: "Station" }).selectOption({ label: stationName });
+        await dialog.getByRole("combobox", { name: /Used by/ }).selectOption({ label: stationName });
         await dialog.getByRole("textbox", { name: /^Number/ }).fill("12345");
         await dialog.getByRole("textbox", { name: /^Name/ }).fill("Rider desk");
         await dialog.getByRole("button", { name: "Add number" }).click();
@@ -158,18 +163,20 @@ test.describe("roles", () => {
         await dialog.getByRole("button", { name: "Add number" }).click();
         await expect(page.getByText("Number added")).toBeVisible();
 
-        // The new number is now the station's only main number.
+        // The station now has its own main number; the company keeps its own.
         const row = station.getByRole("listitem").filter({ hasText: "024 299 0001" });
         await expect(row.getByText("Main", { exact: true })).toBeVisible();
         await expect(station.getByText("Main", { exact: true })).toHaveCount(1);
+        await expect(company.getByText("Main", { exact: true })).toHaveCount(1);
 
-        // Remove it: the main number moves back to another of the station's numbers.
+        // Remove it: the station goes back to the company's main number.
         await row.getByRole("button", { name: /Edit/ }).click();
         await dialog.getByRole("button", { name: "Remove" }).click();
         await dialog.getByRole("button", { name: "Yes, remove it" }).click();
         await expect(page.getByText("Number removed")).toBeVisible();
         await expect(station.getByText("024 299 0001")).toHaveCount(0);
-        await expect(station.getByText("Main", { exact: true })).toHaveCount(1);
+        await expect(station.getByText("Main", { exact: true })).toHaveCount(0);
+        await expect(company.getByText("Main", { exact: true })).toHaveCount(1);
     });
 
     for (const who of ["rider", "frontdesk"] as const) {

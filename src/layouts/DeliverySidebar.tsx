@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { X, ClipboardListIcon, TruckIcon, DollarSignIcon, PhoneIcon, HomeIcon, CheckCircleIcon, BarChart2, LogOut, SearchIcon, Package, MapPin, Map as MapIcon, Edit, Building2, Wallet, MessageSquareText, Bike, Users, UserRound, Headphones } from "lucide-react";
+import { X, ClipboardListIcon, TruckIcon, DollarSignIcon, PhoneIcon, HomeIcon, CheckCircleIcon, BarChart2, LogOut, SearchIcon, Package, MapPin, Map as MapIcon, Edit, Building2, Wallet, MessageSquareText, Bike, Users, UserRound, Headphones, Warehouse } from "lucide-react";
+import { canOpen } from "../utils/modules";
 import { CompanyName } from "../components/BrandMark";
 import { useStation } from "../contexts/StationContext";
 import { useBranding } from "../contexts/BrandingContext";
@@ -20,6 +21,7 @@ const navItems = [
     { label: "Package Assignments", path: "/delivery/assignments",  icon: ClipboardListIcon, roles: ["MANAGER"] },
     { label: "Active Deliveries",   path: "/delivery/active",       icon: TruckIcon,         roles: ["MANAGER"] },
     { label: "Rider Map",           path: "/delivery/rider-map",    icon: MapIcon,           roles: ["MANAGER"] },
+    { label: "Storage Hub",         path: "/storage/dashboard",     icon: Warehouse,         roles: ["MANAGER"] },
     // Finance & reporting
     { label: "Reconciliation",      path: "/delivery/reconciliation", icon: DollarSignIcon,  roles: ["MANAGER"] },
     { label: "Counter Cash-up",     path: "/delivery/cash-up",      icon: Wallet,            roles: ["MANAGER"] },
@@ -40,11 +42,11 @@ const navItems = [
 
 export const DeliverySidebar: React.FC<SidebarProps> = ({ isOpen, onToggle }) => {
     const location = useLocation();
-    const { userRole, logout } = useStation();
+    const { userRole, logout, currentUser } = useStation();
     const { branding } = useBranding();
     const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
-    const filtered = navItems.filter(item => userRole && item.roles.includes(userRole));
+    const filtered = navItems.filter(item => userRole && item.roles.includes(userRole) && canOpen(currentUser, userRole, item.path));
 
     return (
         <>

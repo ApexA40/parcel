@@ -20,6 +20,10 @@ interface AuthResponse {
     userId: string;
     stationId?: string;
     email?: string;
+    /** What the company uses: "PARCEL", "STORAGE" or both (Storage Hub spec, section 2). */
+    products?: string[];
+    /** The modules this person may open (src/utils/modules.ts). */
+    modules?: string[];
     office?: {
         id: string;
         name: string;
@@ -139,6 +143,8 @@ class AuthService {
                     roles: userData.roles ?? [],
                     stationId: userData.stationId,
                     office: userData.office, // Store full office object
+                    products: userData.products,
+                    modules: userData.modules,
                 });
 
                 return {
@@ -155,6 +161,8 @@ class AuthService {
                             roles: userData.roles ?? [],
                             stationId: userData.stationId,
                             office: userData.office,
+                            products: userData.products,
+                    modules: userData.modules,
                         }
                     }
                 };
@@ -196,6 +204,8 @@ class AuthService {
                     roles: userData.roles ?? [],
                     stationId: userData.stationId,
                     office: userData.office, // Store full office object
+                    products: userData.products,
+                    modules: userData.modules,
                 });
 
                 return {
@@ -212,6 +222,8 @@ class AuthService {
                             roles: userData.roles ?? [],
                             stationId: userData.stationId,
                             office: userData.office,
+                            products: userData.products,
+                    modules: userData.modules,
                         }
                     }
                 };

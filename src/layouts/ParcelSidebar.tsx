@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { X, InboxIcon, SearchIcon, Layers, Edit, LogOut, CarIcon, ArrowDownToLine, ArrowUpFromLine, Settings, HelpCircle, Building2, Wallet, MessageSquareText, UserRound, Users, Bus } from "lucide-react";
+import { canOpen } from "../utils/modules";
 import { TICKETING_LIVE } from "../utils/ticketingRules";
 import { CompanyName } from "../components/BrandMark";
 import { useStation } from "../contexts/StationContext";
@@ -33,11 +34,11 @@ const navItems = [
 
 export const ParcelSidebar: React.FC<SidebarProps> = ({ isOpen, onToggle }) => {
     const location = useLocation();
-    const { userRole, logout } = useStation();
+    const { userRole, logout, currentUser } = useStation();
     const { branding } = useBranding();
     const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
-    const filtered = navItems.filter(item => userRole && item.roles.includes(userRole));
+    const filtered = navItems.filter(item => userRole && item.roles.includes(userRole) && canOpen(currentUser, userRole, item.path));
 
     return (
         <>

@@ -69,12 +69,14 @@ export interface Call {
 export interface AgentDevice { mode: AgentMode; phone?: string | null }
 
 /**
- * One of a station's phone numbers (telephony spec 8.2). A station can have several: customers can ring any of
- * them, and outgoing calls show one of them as the caller ID.
+ * A phone number (telephony spec 8.2). The company's main number has no station (officeId null): every station
+ * uses it. A station may also have numbers of its own. Customers can ring any of them, and outgoing calls show
+ * one of them as the caller ID.
  */
 export interface PhoneLine {
     id: string;
-    officeId: string;
+    /** The station this number belongs to; null for a company-wide number every station uses. */
+    officeId: string | null;
     officeName?: string;
     number: string;
     /** What the number is for, e.g. "Main line" or "Customer service". Agents see it on incoming calls. */
@@ -83,7 +85,7 @@ export interface PhoneLine {
     inboundEnabled: boolean;
     /** Can be shown as the caller ID on outgoing calls. */
     outboundEnabled: boolean;
-    /** The station's main number for outgoing calls. One per station. */
+    /** The main number for outgoing calls: one for the company, and optionally one per station, which then replaces it there. */
     isDefault: boolean;
     hours?: Record<string, { start: string; end: string } | null>;
     closedMessage?: string;
@@ -92,13 +94,12 @@ export interface PhoneLine {
 
 const digitsOf = (p: string) => p.replace(/\D/g, "").replace(/^233/, "0");
 
-/** What's wrong with a station number before it's saved, by field. `all` is every line, to catch a number used twice. */
+/** What's wrong with a number before it's saved, by field. `all` is every line, to catch a number used twice. No station = company-wide. */
 export const lineProblems = (l: Pick<PhoneLine, "id" | "officeId" | "number" | "label" | "outboundEnabled" | "isDefault">, all: Pick<PhoneLine, "id" | "number">[]) => {
     const e: Partial<Record<"officeId" | "number" | "label" | "isDefault", string>> = {};
-    if (!l.officeId) e.officeId = "Choose the station.";
     if (!l.number.trim()) e.number = "Enter the number.";
     else if (!isGhanaNumber(l.number)) e.number = "Enter a Ghana number, e.g. 030 2xx xxxx or +233 30 2xx xxxx.";
-    else if (all.some((x) => x.id !== l.id && digitsOf(x.number) === digitsOf(l.number))) e.number = "Another station number already uses this.";
+    else if (all.some((x) => x.id !== l.id && digitsOf(x.number) === digitsOf(l.number))) e.number = "Another phone line already uses this.";
     if (!l.label.trim()) e.label = "Give the number a name, e.g. Main line.";
     else if (l.label.trim().length > 40) e.label = "Keep the name under 40 characters.";
     if (l.isDefault && !l.outboundEnabled) e.isDefault = "The main number must be allowed for outgoing calls.";
@@ -107,12 +108,19 @@ export const lineProblems = (l: Pick<PhoneLine, "id" | "officeId" | "number" | "
 
 /**
  * The number an outgoing call shows (telephony spec section 4): the one the customer called, when calling them back,
- * else the station's main number, else any of its numbers allowed for outgoing calls. Null when it has none.
+ * else the station's own main number, else the company's main number, else any station or company number allowed
+ * for outgoing calls. Null when there is none.
  */
-export const pickOutboundLine = <L extends Pick<PhoneLine, "id" | "officeId" | "outboundEnabled" | "isDefault">>(lines: L[], officeId: string, preferLineId?: string | null): L | null => {
-    const usable = lines.filter((l) => l.officeId === officeId && l.outboundEnabled);
-    return usable.find((l) => l.id === preferLineId) ?? usable.find((l) => l.isDefault) ?? usable[0] ?? null;
+export const pickOutboundLine = <L extends Pick<PhoneLine, "id" | "officeId" | "outboundEnabled" | "isDefault">>(lines: L[], officeId: string | null, preferLineId?: string | null): L | null => {
+    const out = lines.filter((l) => l.outboundEnabled);
+    const station = officeId ? out.filter((l) => l.officeId === officeId) : [];
+    const company = out.filter((l) => !l.officeId);
+    return [...station, ...company].find((l) => l.id === preferLineId)
+        ?? station.find((l) => l.isDefault) ?? company.find((l) => l.isDefault) ?? station[0] ?? company[0] ?? null;
 };
+/** The numbers a customer of this station can ring through to it: its own and the company's. */
+export const inboundLinesFor = <L extends Pick<PhoneLine, "officeId" | "inboundEnabled">>(lines: L[], officeId: string | null) =>
+    lines.filter((l) => l.inboundEnabled && (!l.officeId || l.officeId === officeId));
 
 /** Settings added by the telephony spec (section 8.2). They sit in CcSettings. */
 export interface TelephonySettings {

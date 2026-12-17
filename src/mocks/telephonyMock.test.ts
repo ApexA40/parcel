@@ -204,17 +204,21 @@ describe("sample phone provider", () => {
         await agent.post(`/tasks/${cb.id}/attempt`, { startedAt: 1, endedAt: 2, disposition: "NO_ANSWER", fields: {}, callId: c.id });
 
         const own = (await admin.post("/calls/outbound", { phone: "0241234561" })).data;
-        const main = lines.find((l: any) => l.officeId === own.officeId && l.isDefault);
+        // No station number of its own is the main one, so the company's main number shows.
+        const main = lines.find((l: any) => !l.officeId && l.isDefault);
         expect(own.fromNumber).toBe(main.number);
         expect(own.lineLabel).toBe("Main line");
         await admin.post(`/calls/${own.id}/hangup`, {});
     }, 15_000);
 
-    it("HQ adds, edits and removes station numbers; a station keeps one main number", async () => {
+    it("HQ adds, edits and removes station numbers; the company keeps one main number, a station at most one", async () => {
         expect((await err(agent.get("/phone-lines"))).status).toBe(403);
         const lines = (await admin.get("/phone-lines")).data;
-        const officeId = lines[0].officeId;
-        expect(lines.filter((l: any) => l.officeId === officeId)).toHaveLength(2);
+        const company = lines.filter((l: any) => !l.officeId);
+        expect(company).toHaveLength(1);
+        expect(company[0]).toMatchObject({ isDefault: true, label: "Main line" });
+        const officeId = lines.find((l: any) => l.officeId).officeId;
+        expect(lines.filter((l: any) => l.officeId === officeId)).toHaveLength(1);
 
         const bad = await admin.post("/phone-lines", { officeId, number: lines[0].number, label: "Copy", inboundEnabled: true, outboundEnabled: true }).catch((e) => e.response);
         expect(bad.status).toBe(400);
@@ -228,9 +232,12 @@ describe("sample phone provider", () => {
         expect(now.filter((l: any) => l.isDefault).map((l: any) => l.id)).toEqual([added.id]);
 
         await admin.delete(`/phone-lines/${added.id}`);
-        const after = (await admin.get("/phone-lines")).data.filter((l: any) => l.officeId === officeId);
-        expect(after).toHaveLength(2);
-        expect(after.filter((l: any) => l.isDefault)).toHaveLength(1);
+        const all = (await admin.get("/phone-lines")).data;
+        const after = all.filter((l: any) => l.officeId === officeId);
+        expect(after).toHaveLength(1);
+        // The station has no main number of its own again; it uses the company's, which never moved.
+        expect(after.filter((l: any) => l.isDefault)).toHaveLength(0);
+        expect(all.filter((l: any) => !l.officeId && l.isDefault)).toHaveLength(1);
     });
 
     it("incoming calls take turns between a station's numbers, and say which one was rung", async () => {

@@ -7,6 +7,7 @@ import {
     ADDRESSES, ASSIGNMENTS, OFFICES, DEMO_ACCOUNTS, DRIVER_ASSIGNMENTS, FUEL_REQUESTS, HOME_OFFICE,
     INCOMING_TRANSFERS, OUTGOING_TRANSFERS, PARCELS, RIDERS, SHELVES, USERS, USER_ACTIONS,
     locationsWithOffices, serializeAssignment, serializeParcel, only, USER_FIELDS, riderLocationNow, riderTrackPoints, MockParcel,
+    COMPANY_PRODUCTS, MODULE_GRANTS, modulesOf,
 } from "./mockData";
 import API_BASE_URL from "../config/api";
 import { registerDriverPayments, driverCashOn } from "./driverPaymentsMock";
@@ -15,6 +16,7 @@ import { registerVendor } from "./vendorMock";
 import { registerFleet, fleetCheckAssignable } from "./fleetMock";
 import { registerPeople, peopleCheckAssignable } from "./peopleMock";
 import { registerContact } from "./contactMock";
+import { registerStorage } from "./storageMock";
 import { registerTicketing } from "./ticketingMock";
 import { DEFAULT_PRICE_TABLE, estimateRoadKm, quoteFromTable, type DeliveryPriceTable } from "../utils/deliveryPricing";
 import { analyzeOffTask, checkDeliveries, normalizePoints, summarize, type DeliveryStop } from "../screens/RiderMap/trackUtils";
@@ -131,6 +133,16 @@ on("post", /^\/api-company\/resend-verification$/, ({ body }) => {
     if (String(body.email).startsWith("unknown")) throw { status: 404, message: "No company is waiting for verification with that email." };
     return { message: "Verification email resent." };
 });
+// Company sign-up (ParcelFlow or a storage-only organisation). The company stays disabled until its email is verified.
+on("post", /^\/api-company\/register$/, ({ body }) => {
+    const errors: Record<string, string> = {};
+    if (!String(body?.companyName ?? "").trim()) errors.companyName = "Company name is required";
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(body?.workEmail ?? ""))) errors.workEmail = "Enter a valid email address";
+    if (String(body?.workEmail ?? "").startsWith("taken")) errors.workEmail = "A company with this email already exists";
+    if (body?.products !== undefined && (!Array.isArray(body.products) || !body.products.length || body.products.some((p: string) => !["PARCEL", "STORAGE"].includes(p)))) errors.products = "Choose ParcelFlow, Storage Hub or both";
+    if (Object.keys(errors).length) { const e: any = { status: 400, message: "Validation failed" }; e.data = errors; throw e; }
+    return { companyId: `company-${Date.now()}`, companyName: body.companyName, email: body.workEmail, enabled: false, products: body.products ?? ["PARCEL"], message: "Company registered. Check your email to verify your account." };
+});
 on("post", /^\/api-user\/login$/, ({ body }) => {
     const phone = String(body?.phoneNumber ?? "").replace(/\D/g, "").replace(/^233/, "0");
     // A company that hasn't verified its email yet (same message as the real backend).
@@ -139,10 +151,15 @@ on("post", /^\/api-user\/login$/, ({ body }) => {
     const [phoneNumber, acct] = DEMO_ACCOUNTS[phone] ? [phone, DEMO_ACCOUNTS[phone]] : byEmail ?? ["0200000002", DEMO_ACCOUNTS["0200000002"]];
     const user = USERS.find((u) => u.phoneNumber === phoneNumber);
     const userId = acct.role === "RIDER" ? "rider-1" : user?.userId ?? "user-2";
-    // UserLoginResponse
+    // UserLoginResponse. products: the modules the company has; modules: the ones this person was given (src/utils/modules.ts).
+    if (acct.storageOnly) return {
+        userId: { "0200000020": "st-ama", "0200000021": "st-yaw", "0200000022": "st-efua" }[phoneNumber] ?? "st-yaw",
+        token: `mock-token-${acct.tokenRole ?? acct.role.toLowerCase()}`, phoneNumber, name: acct.name, role: acct.role,
+        companyId: "org-campus", companyName: "Campus Store Ltd", products: ["STORAGE"], modules: modulesOf(phoneNumber), office: null,
+    };
     return {
         userId, token: `mock-token-${acct.role.toLowerCase()}`, phoneNumber, name: acct.name, role: acct.role, roles: acct.roles ?? [],
-        companyId: "company-demo", companyName: "M&M Demo",
+        companyId: "company-demo", companyName: "M&M Demo", products: COMPANY_PRODUCTS, modules: modulesOf(phoneNumber),
         office: {
             id: HOME_OFFICE.id, name: HOME_OFFICE.name, companyId: "company-demo", code: HOME_OFFICE.code,
             address: HOME_OFFICE.address, phoneNumber: HOME_OFFICE.phoneNumber, location: HOME_OFFICE.location,
@@ -413,6 +430,7 @@ registerVendor(on, { parcels: PARCELS, offices: OFFICES, page, serialize: serial
 registerFleet(on, { riders: RIDERS as any, offices: OFFICES as any, homeOfficeId: HOME_OFFICE.id, assignments: ASSIGNMENTS as any });
 registerPeople(on, { users: USERS as any, riders: RIDERS as any, offices: OFFICES as any, homeOfficeId: HOME_OFFICE.id, assignments: ASSIGNMENTS as any, fuelRequests: FUEL_REQUESTS as any });
 registerContact(on, { parcels: PARCELS, offices: OFFICES as any, homeOfficeId: HOME_OFFICE.id });
+registerStorage(on);
 registerTicketing(on);
 registerCustomer(on, { parcels: PARCELS, offices: OFFICES, serialize: serializeParcel, quote: (officeId: string, lat: number, lng: number, kg?: number) => mockDeliveryQuote(officeId, lat, lng, kg).price });
 
@@ -543,7 +561,32 @@ on("put", /^\/api-frontdesk\/office\/pickup-charge$/, ({ body }) => applyStation
 on("get", /^\/api-admin\/parcels$/, ({ params }) => parcelPage(filterParcels(params, false), params));
 on("get", /^\/api-admin\/users$/, ({ params }) => {
     const office = params.get("officeId");
-    return page(USERS.filter((u) => !office || u.officeId === office).map((u) => only(u, USER_FIELDS)), params);
+    return page(USERS.filter((u) => !office || u.officeId === office).map((u) => ({ ...only(u, USER_FIELDS), modules: modulesOf(u.phoneNumber) })), params);
+});
+// Add a user (POST /api-admin/register). modules: what this person may open; default parcels only.
+on("post", /^\/api-admin\/register$/, ({ body }) => {
+    const phoneNumber = String(body?.phoneNumber ?? "").replace(/\D/g, "").replace(/^233/, "0");
+    if (!body?.name || phoneNumber.length !== 10) { const e: any = { status: 400, message: "Validation failed" }; e.data = { phoneNumber: "Enter a valid phone number" }; throw e; }
+    if (USERS.some((u) => u.phoneNumber === phoneNumber)) throw { status: 409, message: "A user with this phone number already exists." };
+    const mods: string[] = Array.isArray(body.modules) && body.modules.length ? body.modules : ["PARCEL"];
+    if (mods.some((m) => !COMPANY_PRODUCTS.includes(m))) throw { status: 400, message: "Your company doesn't have that module." };
+    const now = Date.now();
+    const officeId = String(body.officeId ?? body.officeIds?.[0] ?? HOME_OFFICE.id);
+    const u = { userId: `user-n${USERS.length}`, name: String(body.name), phoneNumber, email: String(body.email ?? ""), role: String(body.role ?? "FRONTDESK"),
+        status: "ACTIVE", officeId, officeIds: [officeId], companyId: "company-demo", availability: true, createdAt: now, updatedAt: now };
+    USERS.push(u);
+    MODULE_GRANTS[phoneNumber] = mods;
+    return { ...only(u, USER_FIELDS), modules: mods };
+});
+// Give a person modules. Only modules the company has; at least one.
+on("put", /^\/api-admin\/users\/([^/]+)\/modules$/, ({ match, body }) => {
+    const u = USERS.find((x) => x.userId === match[1]);
+    if (!u) throw { status: 404, message: "User not found." };
+    const mods: string[] = Array.isArray(body?.modules) ? body.modules : [];
+    if (!mods.length) { const e: any = { status: 400, message: "Validation failed" }; e.data = { modules: "Give at least one module." }; throw e; }
+    if (mods.some((m) => !COMPANY_PRODUCTS.includes(m))) throw { status: 400, message: "Your company doesn't have that module." };
+    MODULE_GRANTS[u.phoneNumber] = [...new Set(mods)];
+    return { ...only(u, USER_FIELDS), modules: MODULE_GRANTS[u.phoneNumber] };
 });
 on("get", /^\/api-admin\/user-actions$/, ({ params }) => page(USER_ACTIONS, params));
 on("get", /^\/api-admin\/reconciliations\/by-date$/, ({ params }) => reconciledOn(params));

@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
-import { Plus, Phone, Mail, Building2, X, Loader, Trash2, AlertTriangle, Satellite } from "lucide-react";
+import { Plus, Phone, Mail, Building2, X, Loader, Trash2, AlertTriangle, Satellite, KeyRound } from "lucide-react";
+import { ModuleChips, ModulePicker, UserModulesModal } from "./UserModules";
 import { Card, CardContent } from "../../../components/ui/card";
 import { Button } from "../../../components/ui/button";
 import { Input } from "../../../components/ui/input";
@@ -36,6 +37,7 @@ export const UserManagement = (): JSX.Element => {
     const { users, loading: loadingUsers, pagination, refreshUsers } = useUser();
     const { showToast } = useToast();
     const [showAddForm, setShowAddForm] = useState(false);
+    const [accessFor, setAccessFor] = useState<{ userId: string; name: string; modules?: string[] } | null>(null);
     const [showDeleteConfirmModal, setShowDeleteConfirmModal] = useState(false);
     const [userToDelete, setUserToDelete] = useState<{ userId: string; name: string } | null>(null);
     const [isDeleting, setIsDeleting] = useState(false);
@@ -49,6 +51,7 @@ export const UserManagement = (): JSX.Element => {
         phoneNumber: "",
         role: "FRONTDESK",
         departmentRole: "" as DepartmentRole | "",
+        modules: ["PARCEL"] as string[],
         officeId: "",
     });
 
@@ -238,6 +241,10 @@ export const UserManagement = (): JSX.Element => {
             return;
         }
 
+        if (formData.role !== "ADMIN" && !formData.modules.length) {
+            showToast("Give the user at least one module", "error");
+            return;
+        }
         if (!formData.departmentRole) {
             showToast("Department is required", "error");
             return;
@@ -261,6 +268,7 @@ export const UserManagement = (): JSX.Element => {
                 ...requestPayload,
                 role: formData.role as AdminCreatableRole,
                 departmentRole: formData.departmentRole as DepartmentRole,
+                modules: formData.role === "ADMIN" ? undefined : formData.modules,
                 ...(formData.password?.trim() ? { password: formData.password } : {}),
             });
 
@@ -273,6 +281,7 @@ export const UserManagement = (): JSX.Element => {
                     phoneNumber: "",
                     role: "FRONTDESK",
                     departmentRole: "",
+                    modules: ["PARCEL"],
                     officeId: "",
                 });
                 setShowAddForm(false);
@@ -368,6 +377,7 @@ export const UserManagement = (): JSX.Element => {
                                                     phoneNumber: "",
                                                     role: "FRONTDESK",
                                                     departmentRole: "",
+                    modules: ["PARCEL"],
                                                     officeId: "",
                                                 });
                                             }}
@@ -496,6 +506,14 @@ export const UserManagement = (): JSX.Element => {
                                             )}
                                         </div>
                                         )}
+
+                                        <div className="md:col-span-2">
+                                            <Label className="block text-sm font-semibold text-neutral-800 mb-1">
+                                                What they can open <span className="text-[#e22420]">*</span>
+                                            </Label>
+                                            <p className="mb-2 text-xs text-neutral-500">{formData.role === "ADMIN" ? "Admins open every module your company has." : "Each module is separate. Parcel access doesn't open HR, the contact centre or Storage Hub."}</p>
+                                            <ModulePicker value={formData.role === "ADMIN" ? ["PARCEL", "HR", "CONTACT_CENTRE", "STORAGE"] : formData.modules} disabled={formData.role === "ADMIN"} onChange={(modules) => setFormData({ ...formData, modules })} />
+                                        </div>
                                     </div>
 
                                     <div className="flex gap-3 pt-4">
@@ -530,6 +548,7 @@ export const UserManagement = (): JSX.Element => {
                                                     phoneNumber: "",
                                                     role: "FRONTDESK",
                                                     departmentRole: "",
+                    modules: ["PARCEL"],
                                                     officeId: "",
                                                 });
                                             }}
@@ -723,6 +742,7 @@ export const UserManagement = (): JSX.Element => {
                                                                     <Badge className={roleColors[fromBackendRole(user.role)] || roleColors[user.role] || "bg-gray-100 text-gray-800"}>
                                                                         <span className="text-xs">{fromBackendRole(user.role).replace(/_/g, "").replace(/([A-Z])/g, ' $1').trim()}</span>
                                                                     </Badge>
+                                                                    {fromBackendRole(user.role) !== "RIDER" && <ModuleChips role={fromBackendRole(user.role)} modules={user.modules} />}
                                                                 </td>
                                                                 <td className="py-3 px-3 sm:py-4 sm:px-6 whitespace-nowrap">
                                                                     <Badge className={statusColors[user.status] || "bg-gray-100 text-gray-800"}>
@@ -738,6 +758,15 @@ export const UserManagement = (): JSX.Element => {
                                                                     </div>
                                                                 </td>
                                                                 <td className="py-3 px-3 sm:py-4 sm:px-6 whitespace-nowrap">
+                                                                    {!["ADMIN", "SUPER_ADMIN", "RIDER", "VENDOR"].includes(fromBackendRole(user.role)) && (
+                                                                        <button
+                                                                            onClick={() => setAccessFor({ userId: user.userId, name: user.name, modules: user.modules })}
+                                                                            className="text-neutral-600 hover:bg-gray-100 p-2 rounded transition-colors mr-2"
+                                                                            title="What they can open" aria-label={`Access for ${user.name}`}
+                                                                        >
+                                                                            <KeyRound size={16} />
+                                                                        </button>
+                                                                    )}
                                                                     <button
                                                                         onClick={() => handleInitiateDelete({ userId: user.userId, name: user.name })}
                                                                         className="text-[#e22420] hover:bg-red-50 p-2 rounded transition-colors mr-2"
@@ -919,6 +948,7 @@ export const UserManagement = (): JSX.Element => {
                     </Card>
                 </div>
             )}
+            {accessFor && <UserModulesModal user={accessFor} onClose={() => setAccessFor(null)} onSaved={() => { setAccessFor(null); refreshUsers(pagination.page, pagination.size); }} />}
         </div>
     );
 };

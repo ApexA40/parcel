@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { X, LayoutDashboard, TrendingUp, Building2, Users, Package, DollarSignIcon, ScrollTextIcon, Fuel, BarChart2, Settings, Globe, LogOut, CreditCard, Scale, HandCoins, Activity, Map as MapIcon, Wallet, Calculator, Handshake, MessageSquareText, Bike, GraduationCap, Headphones } from "lucide-react";
+import { X, LayoutDashboard, TrendingUp, Building2, Users, Package, DollarSignIcon, ScrollTextIcon, Fuel, BarChart2, Settings, Globe, LogOut, CreditCard, Scale, HandCoins, Activity, Map as MapIcon, Wallet, Calculator, Handshake, MessageSquareText, Bike, GraduationCap, Headphones, Warehouse } from "lucide-react";
+import { canOpen } from "../utils/modules";
 import { CompanyName } from "../components/BrandMark";
 import { API_V2 } from "../config/api";
 import { useStation } from "../contexts/StationContext";
@@ -41,6 +42,7 @@ const navGroups: {
             { label: "Fleet & Riders", path: "/admin/fleet", icon: Bike as unknown as React.ComponentType<{ size?: number; className?: string }>, roles: BOTH },
             // { label: "Contact Centre", path: "/cc/workspace", icon: Headphones as unknown as React.ComponentType<{ size?: number; className?: string }>, roles: BOTH },
             // { label: "HR Dashboard", path: "/hr/dashboard", icon: GraduationCap as unknown as React.ComponentType<{ size?: number; className?: string }>, roles: BOTH },
+            { label: "Storage Hub", path: "/storage/dashboard", icon: Warehouse as unknown as React.ComponentType<{ size?: number; className?: string }>, roles: BOTH },
             { label: "Delivery Income",        path: "/admin/delivery-income",   icon: HandCoins,       roles: BOTH },
             { label: "Reconciliation",         path: "/admin/reconciliation",    icon: DollarSignIcon,  roles: BOTH },
             { label: "Delivery Analytics",     path: "/admin/delivery-analytics",icon: Activity,        roles: BOTH },
@@ -74,12 +76,12 @@ const navGroups: {
 
 export const AdminSidebar: React.FC<SidebarProps> = ({ isOpen, onToggle }) => {
     const location = useLocation();
-    const { userRole, logout } = useStation();
+    const { userRole, logout, currentUser } = useStation();
     const { branding } = useBranding();
     const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
     const groups = navGroups
-        .map(g => ({ ...g, items: g.items.filter(item => userRole && item.roles.includes(userRole)) }))
+        .map(g => ({ ...g, items: g.items.filter(item => userRole && item.roles.includes(userRole) && canOpen(currentUser, userRole, item.path)) }))
         .filter(g => g.items.length > 0);
     const isSuperAdmin = userRole === "SUPER_ADMIN";
 

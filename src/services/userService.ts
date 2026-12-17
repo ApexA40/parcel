@@ -54,6 +54,8 @@ interface CreateUserRequest {
     role: AdminCreatableRole;
     departmentRole: DepartmentRole;
     officeId?: string;
+    /** Modules this person may open (src/utils/modules.ts). Parcel access gives nothing else. */
+    modules?: string[];
 }
 
 /** Payload shape sent to POST /register — matches UserRegistrationRequest */
@@ -69,6 +71,7 @@ interface BackendCreateUserRequest {
     officeIds?: string[];
     /** Updated backend (API_V2): one office. */
     officeId?: string;
+    modules?: string[];
 }
 
 interface UserResponse {
@@ -114,6 +117,8 @@ interface ApiUser {
     createdAt?: number;
     updatedAt?: number;
     token?: string; // Token may be included in login/registration responses
+    /** Modules this person may open (src/utils/modules.ts). */
+    modules?: string[];
 }
 
 interface PageUser {
@@ -200,6 +205,7 @@ class UserService {
                 ...(API_V2 ? {} : { departmentRole: userData.departmentRole }),
             };
             if (userData.password) payload.password = userData.password;
+            if (userData.modules?.length) payload.modules = userData.modules;
             if (userData.officeId) {
                 if (API_V2) payload.officeId = userData.officeId;
                 else payload.officeIds = [userData.officeId];
@@ -299,6 +305,16 @@ class UserService {
     /**
      * Delete a user (using Admin API)
      */
+    /** Sets the modules a person may open: PUT /api-admin/users/{userId}/modules { modules }. */
+    async setModules(userId: string, modules: string[]): Promise<UserResponse> {
+        try {
+            const response = await this.apiClientAdmin.put<any>(`/users/${encodeURIComponent(userId)}/modules`, { modules });
+            return { success: true, message: "Access updated", data: response.data?.data ?? response.data };
+        } catch (error: any) {
+            return { success: false, message: error.response?.data?.message || "Couldn't update access. Please try again." };
+        }
+    }
+
     async deleteUser(userId: string): Promise<UserResponse> {
         try {
             const response = await this.apiClientAdmin.delete<UserResponse>(

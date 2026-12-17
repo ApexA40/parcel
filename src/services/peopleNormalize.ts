@@ -28,7 +28,11 @@ export const toMillis = (v: unknown): number | undefined => {
 export const normalizeSession = (raw: any, n: NameLookup): TrainingSession => {
     if (!raw || typeof raw !== "object") return raw;
     const s = { ...raw };
-    if (!Array.isArray(s.attendees)) {
+    if (Array.isArray(s.attendees) && Array.isArray(s.employeeIds) && !s.attendanceRecordedAt) {
+        // The server's attendees carry attended: true/false, so "not taken yet" arrives as false for everyone.
+        // Until attendanceRecordedAt is set, show them as not marked rather than absent.
+        s.attendees = s.attendees.map((a: any) => ({ ...a, attended: null }));
+    } else if (!Array.isArray(s.attendees)) {
         const ids: string[] = Array.isArray(s.employeeIds) ? s.employeeIds : [];
         // `attended` (ids) is empty until attendance is recorded; after that, anyone not in it was absent. Without
         // `attendanceRecordedAt`, a session where nobody came still reads as "not marked", which is harmless.

@@ -1,6 +1,7 @@
 /**
- * Station phone numbers (telephony spec 8.2). A station can have several: customers can ring any of them, and
- * outgoing calls show the station's main number, or the number the customer rang when calling them back. HQ only.
+ * Phone numbers (telephony spec 8.2). The company's main number serves every station; a station may add numbers of
+ * its own. Customers can ring any of them. Outgoing calls show the station's own main number if it has one, else the
+ * company's, or the number the customer rang when calling them back. HQ only.
  */
 import { useMemo, useState } from "react";
 import { Pencil, Plus, Star } from "lucide-react";
@@ -10,33 +11,39 @@ import { lineProblems, type PhoneLine } from "../../utils/ccCalls";
 import { Btn, Card, Check, Empty, ErrorNote, Field, Input, Loading, Modal, Pill, Select, useLoad, useSubmit } from "../Fleet/fleetUi";
 
 type Draft = Omit<PhoneLine, "id"> & { id?: string };
+/** Group key for the company-wide numbers (officeId null). */
+const COMPANY = "__company__";
 
 export const CcPhoneLines = ({ stations }: { stations: { id: string; name: string }[] }) => {
     const lines = useLoad(() => contactService.phoneLines(), []);
     const [edit, setEdit] = useState<Draft | null>(null);
-    const nameOf = (id: string) => stations.find((s) => s.id === id)?.name ?? lines.data?.find((l) => l.officeId === id)?.officeName ?? id;
+    const nameOf = (id: string) => (id === COMPANY ? "Whole company (every station)" : stations.find((s) => s.id === id)?.name ?? lines.data?.find((l) => l.officeId === id)?.officeName ?? id);
     const byStation = useMemo(() => {
         const m = new Map<string, PhoneLine[]>();
-        (lines.data ?? []).forEach((l) => m.set(l.officeId, [...(m.get(l.officeId) ?? []), l]));
+        (lines.data ?? []).forEach((l) => { const k = l.officeId ?? COMPANY; m.set(k, [...(m.get(k) ?? []), l]); });
         m.forEach((ls) => ls.sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.label.localeCompare(b.label)));
-        return [...m.entries()].sort((a, b) => nameOf(a[0]).localeCompare(nameOf(b[0])));
+        // The company's numbers first, then stations by name.
+        return [...m.entries()].sort((a, b) => Number(b[0] === COMPANY) - Number(a[0] === COMPANY) || nameOf(a[0]).localeCompare(nameOf(b[0])));
     }, [lines.data, stations]); // eslint-disable-line react-hooks/exhaustive-deps
+    const companyHasMain = (lines.data ?? []).some((l) => !l.officeId && l.isDefault);
 
-    const add = () => setEdit({ officeId: "", number: "", label: "", inboundEnabled: true, outboundEnabled: true, isDefault: false });
+    const add = () => setEdit({ officeId: null, number: "", label: "", inboundEnabled: true, outboundEnabled: true, isDefault: false });
 
     return (
-        <Card title="Station phone numbers" actions={lines.data && <Btn small onClick={add}><Plus className="h-4 w-4" />Add a number</Btn>}>
+        <Card title="Phone numbers" actions={lines.data && <Btn small onClick={add}><Plus className="h-4 w-4" />Add a number</Btn>}>
             <p className="px-4 pt-3 text-xs text-[#6b7280]">
-                Customers can ring any of a station's numbers. Outgoing calls show the station's main number, except callbacks, which go out on the number the customer rang.
+                The company's main number serves every station. A station can also have numbers of its own. Outgoing calls show the station's own main number if it has one, else the company's; callbacks go out on the number the customer rang.
             </p>
             {lines.loading && !lines.data ? <Loading /> : lines.error ? <ErrorNote message={lines.error} onRetry={lines.reload} /> : !byStation.length ? (
-                <Empty>No station numbers yet. Add the numbers bought from the phone provider.</Empty>
+                <Empty>No numbers yet. Add the company's main number bought from the phone provider.</Empty>
             ) : (
                 <div className="divide-y">
                     {byStation.map(([officeId, ls]) => (
                         <section key={officeId} className="px-4 py-3" aria-label={`${nameOf(officeId)} numbers`}>
                             <h4 className="text-sm font-semibold text-neutral-900">{nameOf(officeId)}</h4>
-                            {!ls.some((l) => l.isDefault) && <p className="mt-1 text-xs text-amber-700">No main number: this station can't make calls through the system.</p>}
+                            {!ls.some((l) => l.isDefault) && (officeId === COMPANY
+                                ? <p className="mt-1 text-xs text-amber-700">No company main number: stations without their own can't make calls through the system.</p>
+                                : !companyHasMain && <p className="mt-1 text-xs text-amber-700">No main number: this station can't make calls through the system.</p>)}
                             <ul className="mt-2 space-y-2">
                                 {ls.map((l) => (
                                     <li key={l.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-[#eef0f2] px-3 py-2 text-sm">
@@ -83,7 +90,7 @@ const LineDialog = ({ draft, all, stations, onClose, onSaved }: { draft: Draft; 
     };
 
     return (
-        <Modal title={isNew ? "Add a station number" : `Edit ${draft.number}`} subtitle="Use a number bought from the phone provider." onClose={onClose}
+        <Modal title={isNew ? "Add a phone number" : `Edit ${draft.number}`} subtitle="Use a number bought from the phone provider." onClose={onClose}
             footer={<>
                 {!isNew && (removing
                     ? <Btn kind="danger" disabled={busy} onClick={remove} className="mr-auto">Yes, remove it</Btn>
@@ -93,9 +100,9 @@ const LineDialog = ({ draft, all, stations, onClose, onSaved }: { draft: Draft; 
             </>}>
             <div className="space-y-3">
                 {removing && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">Customers ringing this number will no longer reach the contact centre. Remove it at the provider too.</p>}
-                <Field label="Station" error={e.officeId}>
-                    <Select value={l.officeId} onChange={(x) => set({ officeId: x.target.value })}>
-                        <option value="">Choose…</option>
+                <Field label="Used by" error={e.officeId} hint="The whole company, or one station only.">
+                    <Select value={l.officeId ?? ""} onChange={(x) => set({ officeId: x.target.value || null })}>
+                        <option value="">Whole company (every station)</option>
                         {stations.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                     </Select>
                 </Field>
@@ -105,9 +112,9 @@ const LineDialog = ({ draft, all, stations, onClose, onSaved }: { draft: Draft; 
                 </div>
                 <Check checked={l.inboundEnabled} onChange={(v) => set({ inboundEnabled: v })}>Customers can ring this number</Check>
                 <Check checked={l.outboundEnabled} onChange={(v) => set({ outboundEnabled: v, ...(v ? {} : { isDefault: false }) })}>Can show as the caller ID on outgoing calls</Check>
-                <Check checked={l.isDefault} onChange={(v) => set({ isDefault: v, ...(v ? { outboundEnabled: true } : {}) })}>Main number for this station's outgoing calls</Check>
+                <Check checked={l.isDefault} onChange={(v) => set({ isDefault: v, ...(v ? { outboundEnabled: true } : {}) })}>{l.officeId ? "Main number for this station's outgoing calls" : "The company's main number for outgoing calls"}</Check>
                 {e.isDefault && <p className="text-xs text-red-600">{e.isDefault}</p>}
-                {draft.isDefault && !l.isDefault && <p className="text-xs text-amber-700">Another of the station's numbers becomes the main number.</p>}
+                {draft.isDefault && !l.isDefault && <p className="text-xs text-amber-700">{l.officeId ? "Another of the station's numbers becomes its main number, or the company's main number is used." : "Another company number becomes the main number."}</p>}
             </div>
         </Modal>
     );

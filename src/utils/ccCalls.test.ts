@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callStateLabel, canMove, endedLabel, isGhanaMobile, isGhanaNumber, isOutcomeMismatch, lineProblems, newerCall, pickOutboundLine, sampleResult, suggestedOutcome, telephonyOf, wrapUpOverdue, type PhoneLine } from "./ccCalls";
+import { callStateLabel, canMove, endedLabel, inboundLinesFor, isGhanaMobile, isGhanaNumber, isOutcomeMismatch, lineProblems, newerCall, pickOutboundLine, sampleResult, suggestedOutcome, telephonyOf, wrapUpOverdue, type PhoneLine } from "./ccCalls";
 import { settingsProblems, DEFAULT_CC_SETTINGS } from "./ccRules";
 
 describe("call states", () => {
@@ -93,7 +93,7 @@ describe("station phone numbers", () => {
         expect(lineProblems(line({ number: "+233 30 211 4400" }), [])).toEqual({});
         expect(lineProblems(line({ label: " " }), []).label).toMatch(/name/);
         expect(lineProblems(line({ label: "x".repeat(41) }), []).label).toMatch(/40/);
-        expect(lineProblems(line({ officeId: "" }), []).officeId).toMatch(/station/);
+        expect(lineProblems(line({ officeId: null }), [])).toEqual({}); // a company-wide number
         expect(lineProblems(line({ isDefault: true, outboundEnabled: false }), []).isDefault).toMatch(/outgoing/);
     });
 
@@ -103,7 +103,7 @@ describe("station phone numbers", () => {
         expect(lineProblems(line({ id: "l2", number: "030 211 4400" }), others)).toEqual({}); // itself
     });
 
-    it("calls out on the number the customer called, else the main number, else any outgoing number", () => {
+    it("calls out on the number the customer called, else the station's main number, else any outgoing number", () => {
         const lines = [
             line({ id: "main", isDefault: true }),
             line({ id: "care", number: "0552114401", isDefault: false }),
@@ -116,5 +116,19 @@ describe("station phone numbers", () => {
         expect(pickOutboundLine(lines, "kumasi", "accra")?.id).toBe("main"); // another station's number
         expect(pickOutboundLine(lines.filter((l) => l.id !== "main"), "kumasi")?.id).toBe("care");
         expect(pickOutboundLine(lines, "tamale")).toBeNull();
+    });
+
+    it("falls back to the company's main number when the station has none of its own", () => {
+        const lines = [
+            line({ id: "company", officeId: null, number: "0302204400", isDefault: true }),
+            line({ id: "care", number: "0552114401", isDefault: false }),
+            line({ id: "own", officeId: "accra", number: "0302014400", isDefault: true }),
+        ];
+        expect(pickOutboundLine(lines, "kumasi")?.id).toBe("company");
+        expect(pickOutboundLine(lines, "kumasi", "care")?.id).toBe("care");
+        expect(pickOutboundLine(lines, "accra")?.id).toBe("own"); // a station's own main number wins
+        expect(pickOutboundLine(lines, "accra", "company")?.id).toBe("company"); // callback on the number rung
+        expect(pickOutboundLine(lines, "tamale")?.id).toBe("company");
+        expect(inboundLinesFor(lines, "kumasi").map((l) => l.id)).toEqual(["company", "care"]);
     });
 });
