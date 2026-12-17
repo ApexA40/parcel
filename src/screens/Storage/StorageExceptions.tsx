@@ -39,7 +39,7 @@ export const StorageExceptions = () => {
                             <tr key={x.id} className="cursor-pointer hover:bg-gray-50" onClick={() => setP("id", x.id)}>
                                 <td className="px-3 py-2 font-mono text-xs">{x.ref}</td>
                                 <td className="px-3 py-2">{INCIDENT_LABEL[x.category]}<span className="block max-w-xs truncate text-xs text-gray-500">{x.description}</span></td>
-                                <td className="px-3 py-2 font-mono text-xs">{x.itemRefs.join(", ")}</td>
+                                <td className="px-3 py-2 font-mono text-xs">{x.itemRefs.length ? x.itemRefs.join(", ") : `${x.itemIds.length} item${x.itemIds.length === 1 ? "" : "s"}`}</td>
                                 <td className="px-3 py-2 text-xs">{dayTime(x.reportedAt)}<span className="block text-gray-500">{x.reportedByName}</span></td>
                                 <td className="px-3 py-2"><Pill tone={SEV_TONE[x.severity]}>{x.severity.toLowerCase()}</Pill></td>
                                 <td className="px-3 py-2"><IncidentStatusPill s={x.status} /></td>
@@ -72,14 +72,16 @@ const IncidentView = ({ id, onClose, onChanged }: { id: string; onClose: () => v
     };
     return (
         <Modal wide onClose={onClose} title={inc ? `${inc.ref} · ${INCIDENT_LABEL[inc.category]}` : "Exception"} subtitle={inc ? `Reported ${dayTime(inc.reportedAt)} by ${inc.reportedByName}` : undefined}
-            footer={inc && open && can("resolveException") && <Btn onClick={() => setResolving(true)}>Resolve</Btn>}>
+            footer={inc && can("resolveException") && (open
+                ? <Btn onClick={() => setResolving(true)}>Resolve</Btn>
+                : inc.status === "RESOLVED" && <Btn kind="outline" disabled={s.busy} onClick={async () => { if (await s.run(() => storageService.closeIncident(id), showToast, "Closed")) { x.reload(); onChanged(); } }}>Close exception</Btn>)}>
             {x.loading && !inc ? <Loading /> : x.error || !inc ? <ErrorNote message={x.error ?? "Not found"} /> : (
                 <div className="space-y-4">
                     <div className="flex flex-wrap items-center gap-2"><IncidentStatusPill s={inc.status} /><Pill tone={SEV_TONE[inc.severity]}>{inc.severity.toLowerCase()} severity</Pill></div>
                     <p className="text-sm">{inc.description}</p>
                     <div>
-                        <Kv k="Booking">{inc.bookingRef ? <button className="text-[#ea690c] hover:underline" onClick={() => { onClose(); go("bookings", { id: inc.bookingId! }); }}>{inc.bookingRef}</button> : "—"}</Kv>
-                        <Kv k="Items">{inc.itemIds.map((iid, k) => <button key={iid} className="ml-2 font-mono text-xs text-[#ea690c] hover:underline" onClick={() => setItemId(iid)}>{inc.itemRefs[k]}</button>)}</Kv>
+                        <Kv k="Booking">{inc.bookingId ? <button className="text-[#ea690c] hover:underline" onClick={() => { onClose(); go("bookings", { id: inc.bookingId! }); }}>{inc.bookingRef ?? "Open booking"}</button> : "—"}</Kv>
+                        <Kv k="Items">{inc.itemIds.map((iid, k) => <button key={iid} className="ml-2 font-mono text-xs text-[#ea690c] hover:underline" onClick={() => setItemId(iid)}>{inc.itemRefs[k] ?? `Item ${k + 1}`}</button>)}</Kv>
                         {inc.resolution && <Kv k="Resolution">{inc.resolution} ({inc.resolvedByName}, {dayTime(inc.resolvedAt)})</Kv>}
                     </div>
                     {!!inc.evidence.length && <div><h3 className="mb-1 text-sm font-semibold">Evidence</h3><PhotoStrip photos={inc.evidence} size="h-20 w-20" /></div>}

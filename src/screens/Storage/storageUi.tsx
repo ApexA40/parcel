@@ -70,7 +70,7 @@ const shrink = async (f: File): Promise<File> => {
     }
 };
 
-const KIND_LABEL: Record<PhotoKind, string> = { OVERALL: "Whole item", DETAIL: "Close-up", SEAL: "Seal / tag", DAMAGE: "Damage", LABEL: "Label", HANDOVER: "Handover" };
+const KIND_LABEL: Record<PhotoKind, string> = { OVERALL: "Whole item", DETAIL: "Close-up", SEAL: "Seal / tag", DAMAGE: "Damage", LABEL: "Label", EVIDENCE: "Evidence", OTHER: "Other" };
 /** Takes photos with the phone camera and uploads them privately. */
 export const StoragePhotoInput = ({ photos, onChange, kinds = ["OVERALL", "DETAIL", "SEAL", "DAMAGE"], max = 6, error }: {
     photos: PhotoRef[]; onChange: (p: PhotoRef[]) => void; kinds?: PhotoKind[]; max?: number; error?: string;

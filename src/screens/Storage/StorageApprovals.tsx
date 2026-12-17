@@ -28,7 +28,7 @@ export const StorageApprovals = () => {
                             <li key={o.id} className="flex flex-wrap items-start gap-3 px-4 py-3">
                                 <div className="min-w-0 flex-1 text-sm">
                                     <div className="flex flex-wrap items-center gap-2"><span className="font-medium">{OVERRIDE_LABEL[o.kind]}</span><Pill tone={TONE[o.status]}>{o.status.toLowerCase()}</Pill>
-                                        {o.bookingRef && <button className="font-mono text-xs text-[#ea690c] hover:underline" onClick={() => go("bookings", { id: o.bookingId! })}>{o.bookingRef}</button>}</div>
+                                        {o.bookingId && <button className="font-mono text-xs text-[#ea690c] hover:underline" onClick={() => go("bookings", { id: o.bookingId! })}>{o.bookingRef ?? "Open booking"}</button>}</div>
                                     <p className="mt-1">{o.reason}</p>
                                     <p className="text-xs text-[#6b7280]">Asked by {o.requestedByName}, {dayTime(o.requestedAt)} · {o.itemIds.length} item(s){o.decidedByName ? ` · ${o.status === "REJECTED" ? "rejected" : "approved"} by ${o.decidedByName}${o.decisionNote ? `: ${o.decisionNote}` : ""}` : ""}</p>
                                 </div>

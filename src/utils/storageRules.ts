@@ -131,7 +131,7 @@ export interface Condition {
     notes?: string;
 }
 
-export type PhotoKind = "OVERALL" | "DETAIL" | "SEAL" | "DAMAGE" | "LABEL" | "HANDOVER";
+export type PhotoKind = "OVERALL" | "DETAIL" | "SEAL" | "DAMAGE" | "LABEL" | "EVIDENCE" | "OTHER";
 export interface PhotoRef {
     photoId: string;
     kind: PhotoKind;
