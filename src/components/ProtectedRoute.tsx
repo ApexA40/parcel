@@ -1,30 +1,27 @@
-import { Navigate } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
 import { useStation } from "../contexts/StationContext";
+import { homePathFor } from "../utils/homePath";
+import { canOpen } from "../utils/modules";
 
 interface ProtectedRouteProps {
     children: React.ReactNode;
     allowedRoles?: string[];
 }
 
-const roleDefaultPath: Record<string, string> = {
-    SUPER_ADMIN: "/admin/dashboard",
-    ADMIN:       "/admin/dashboard",
-    MANAGER:     "/delivery/search",
-    FRONTDESK:   "/parcel/search",
-    CALLER:      "/delivery/call-center",
-    RIDER:       "/rider/dashboard",
-    VENDOR:      "/partner",
-};
-
+/**
+ * Signed in, the right role, and the page's module (Parcel, HR, Contact centre, Storage) switched on for the
+ * company and given to this person. Access to one module never opens another (src/utils/modules.ts).
+ */
 export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowedRoles }) => {
-    const { isAuthenticated, userRole } = useStation();
-
+    const { isAuthenticated, userRole, currentUser } = useStation();
+    const location = useLocation();
     if (!isAuthenticated) return <Navigate to="/login" replace />;
 
-    if (allowedRoles && userRole && !allowedRoles.includes(userRole)) {
-        const fallback = roleDefaultPath[userRole] ?? "/parcel/intake";
-        return <Navigate to={fallback} replace />;
+    const roleOk = !allowedRoles || !userRole || allowedRoles.includes(userRole);
+    if (!roleOk || !canOpen(currentUser, userRole, location.pathname)) {
+        const fallback = homePathFor(userRole, currentUser);
+        // Never bounce to the page we're on (that would loop); show the no-access page instead.
+        return <Navigate to={fallback === location.pathname ? "/no-access" : fallback} replace />;
     }
-
     return <>{children}</>;
 };

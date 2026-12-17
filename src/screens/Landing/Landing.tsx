@@ -924,7 +924,7 @@ export const Landing = (): JSX.Element => {
                         {([
                             { heading: "Customers", links: [["Track a parcel", "/receive"], ["Request delivery", "/receive"]] },
                             { heading: "Partners", links: [["Become a partner", "/partner/apply"], ["Partner sign in", "/login"]] },
-                            { heading: "Businesses", links: [["Product", "#workspaces"], ["Pricing", "#pricing"], ["Start free trial", "/signup"], ["Log in", "/login"]] },
+                            { heading: "Businesses", links: [["Product", "#workspaces"], ["Pricing", "#pricing"], ["Start free trial", "/signup"], ["Storage Hub", "/storage-hub"], ["Log in", "/login"]] },
                         ] as { heading: string; links: [string, string][] }[]).map(({ heading, links }) => (
                             <div key={heading}>
                                 <h4 className="text-sm font-bold text-neutral-900">{heading}</h4>

@@ -13,7 +13,7 @@ export const HrLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
     const isAdmin = ADMIN.includes((userRole ?? "").toUpperCase());
     return (
         <AreaLayout base="/hr" areaName="HR & Training" sections={HR_SECTIONS.filter((s) => !s.adminOnly || isAdmin)}
-            home={isAdmin ? "/admin/dashboard" : "/delivery/assignments"} keepParams={isAdmin ? ["office"] : []}>
+            module="HR" keepParams={isAdmin ? ["office"] : []}>
             {children}
         </AreaLayout>
     );

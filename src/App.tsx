@@ -2,6 +2,8 @@ import { lazy } from "react";
 import { RouteSuspense } from "./components/RouteSuspense";
 import { HrLayout } from "./layouts/HrLayout";
 import { CcLayout } from "./layouts/CcLayout";
+import { StorageLayout } from "./layouts/StorageLayout";
+import { STORAGE_PLATFORM_ROLES } from "./screens/Storage/storageSections";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 
 import { isNativeApp } from "./native/platform";
@@ -32,6 +34,10 @@ import { API_V2 } from "./config/api";
 // Every screen except the landing and login pages loads on demand, so the first download stays small.
 const CcHub = lazy(() => import("./screens/Contact/CcHub").then((m) => ({ default: m.CcHub })));
 const PeopleHub = lazy(() => import("./screens/People/PeopleHub").then((m) => ({ default: m.PeopleHub })));
+const StorageHub = lazy(() => import("./screens/Storage/StorageHub").then((m) => ({ default: m.StorageHub })));
+const StorageReceipt = lazy(() => import("./screens/Storage/StorageReceipt").then((m) => ({ default: m.StorageReceipt })));
+const NoAccess = lazy(() => import("./screens/NoAccess").then((m) => ({ default: m.NoAccess })));
+const StorageLanding = lazy(() => import("./screens/Storage/StorageLanding").then((m) => ({ default: m.StorageLanding })));
 const MyHR = lazy(() => import("./screens/People/MyHR").then((m) => ({ default: m.MyHR })));
 const FleetHub = lazy(() => import("./screens/Fleet/FleetHub").then((m) => ({ default: m.FleetHub })));
 const RiderVehicle = lazy(() => import("./screens/RiderVehicle/RiderVehicle").then((m) => ({ default: m.RiderVehicle })));
@@ -99,6 +105,9 @@ const AddressManagement = lazy(() => import("./screens/AddressManagement/Address
 const AdminFinancialDashboard = lazy(() => import("./screens/Admin/AdminFinancialDashboard").then((m) => ({ default: m.AdminFinancialDashboard })));
 const RiderMap = lazy(() => import("./screens/RiderMap").then((m) => ({ default: m.RiderMap })));
 
+/** Item labels encode {origin}/storage/scan?c=<token>; a phone camera opens this, which hands the code to Find. */
+const StorageScanRedirect = () => <Navigate to={`/storage/find${window.location.search}`} replace />;
+
 const PARCEL_ROLES = ["FRONTDESK", "MANAGER"];
 const DELIVERY_ROLES = ["MANAGER", "CALLER"];
 const ADMIN_ROLES = ["ADMIN", "SUPER_ADMIN"];
@@ -130,6 +139,9 @@ export const App = (): JSX.Element => {
                               <Route path="/p/:parcelId" element={<ParcelScan />} />
                               <Route path="/scan" element={<ParcelScan />} />
                               <Route path="/receive" element={<CustomerParcelHub />} />
+                              <Route path="/s/:token" element={<StorageReceipt />} />
+                              <Route path="/storage-hub" element={<StorageLanding />} />
+                              <Route path="/no-access" element={<NoAccess />} />
 
                               {/* ── Partner Portal ── */}
                               <Route path="/partner/apply" element={<PartnerApply />} />
@@ -180,6 +192,9 @@ export const App = (): JSX.Element => {
                               <Route path="/delivery/fleet" element={<ProtectedRoute allowedRoles={["MANAGER"]}><DeliveryLayout><FleetHub /></DeliveryLayout></ProtectedRoute>} />
                               <Route path="/cc" element={<Navigate to="/cc/workspace" replace />} />
                               <Route path="/cc/:section" element={<ProtectedRoute allowedRoles={["CALLER", "MANAGER", ...ADMIN_ROLES]}><CcLayout><CcHub /></CcLayout></ProtectedRoute>} />
+                              <Route path="/storage" element={<Navigate to="/storage/dashboard" replace />} />
+                              <Route path="/storage/scan" element={<StorageScanRedirect />} />
+                              <Route path="/storage/:section" element={<ProtectedRoute allowedRoles={STORAGE_PLATFORM_ROLES}><StorageLayout><StorageHub /></StorageLayout></ProtectedRoute>} />
                               <Route path="/hr" element={<Navigate to="/hr/dashboard" replace />} />
                               <Route path="/hr/:section" element={<ProtectedRoute allowedRoles={["MANAGER", ...ADMIN_ROLES]}><HrLayout><PeopleHub /></HrLayout></ProtectedRoute>} />
                               <Route path="/delivery/people" element={<Navigate to="/hr/dashboard" replace />} />

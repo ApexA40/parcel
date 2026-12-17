@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { X, InboxIcon, SearchIcon, Layers, Edit, LogOut, CarIcon, ArrowDownToLine, ArrowUpFromLine, Settings, HelpCircle, Building2, Wallet, MessageSquareText, UserRound, Users } from "lucide-react";
+import { X, InboxIcon, SearchIcon, Layers, Edit, LogOut, CarIcon, ArrowDownToLine, ArrowUpFromLine, Settings, HelpCircle, Building2, Wallet, MessageSquareText, UserRound } from "lucide-react";
+import { canOpen } from "../utils/modules";
 import { CompanyName } from "../components/BrandMark";
 import { useStation } from "../contexts/StationContext";
 import { API_V2 } from "../config/api";
@@ -22,7 +23,6 @@ const navItems = [
     { label: "Counter Cash-up", path: "/parcel/cash-up", icon: Wallet, roles: ["MANAGER"] },
     { label: "Branch Settings", path: "/parcel/branch-settings", icon: Building2, roles: ["MANAGER"] },
     { label: "Send SMS",      path: "/parcel/sms",          icon: MessageSquareText, roles: ["MANAGER"] },
-    { label: "HR Dashboard",  path: "/hr/dashboard",        icon: Users,       roles: ["MANAGER"] },
     { label: "My HR",         path: "/parcel/my-hr",        icon: UserRound,   roles: ["FRONTDESK", "MANAGER"] },
     { label: "Settings",      path: "/parcel/settings",     icon: Settings,    roles: ["FRONTDESK", "MANAGER"] },
     { label: "Help",          path: "/parcel/help",         icon: HelpCircle,  roles: ["FRONTDESK", "MANAGER"] },
@@ -30,11 +30,11 @@ const navItems = [
 
 export const ParcelSidebar: React.FC<SidebarProps> = ({ isOpen, onToggle }) => {
     const location = useLocation();
-    const { userRole, logout } = useStation();
+    const { userRole, logout, currentUser } = useStation();
     const { branding } = useBranding();
     const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
-    const filtered = navItems.filter(item => userRole && item.roles.includes(userRole));
+    const filtered = navItems.filter(item => userRole && item.roles.includes(userRole) && canOpen(currentUser, userRole, item.path));
 
     return (
         <>
