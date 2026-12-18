@@ -206,6 +206,13 @@ interface ParcelResponse {
     receiverLocationName?: string | null;
     receiverPlaceId?: string | null;
     receiverLocationSource?: "SEARCH" | "MAP_PIN" | null;
+    // Pickup requests: where the rider collects the parcel first
+    pickupAddress?: string | null;
+    pickupLatitude?: number | null;
+    pickupLongitude?: number | null;
+    pickupLocationName?: string | null;
+    pickupContactName?: string | null;
+    pickupContactPhoneNumber?: string | null;
 }
 
 interface PageParcelResponse {

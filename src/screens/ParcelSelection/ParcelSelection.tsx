@@ -24,6 +24,7 @@ import frontdeskService from "../../services/frontdeskService";
 import { useStation } from "../../contexts/StationContext";
 import { useLocation as useLocations } from "../../contexts/LocationContext";
 import { RoutePlanPanel, toAssignmentPlan } from "../../components/RoutePlanPanel";
+import { needsCollection } from "../../utils/riderStops";
 import type { RoutePlan } from "../../utils/routePlan";
 import { Label } from "@radix-ui/react-label";
 import { activeHolders, isAlreadyOut, ridersHolding, splitFreeAndTaken, uniqueByParcel, type ActiveHolder } from "../../utils/assignmentGuard";
@@ -85,6 +86,7 @@ const ParcelCard = ({ parcel, isSelected, onToggle, onRemove, filterMode }: Parc
                             </div>
                         </div>
                         <div className="flex items-center gap-2">
+                            {needsCollection(parcel) && <Badge className="bg-amber-100 text-amber-800">Pickup</Badge>}
                             <Badge className={statusColor}>{statusLabel}</Badge>
                             {filterMode === 'ready' && (
                                 <button
@@ -102,6 +104,12 @@ const ParcelCard = ({ parcel, isSelected, onToggle, onRemove, filterMode }: Parc
                     </div>
 
                     <div className="flex flex-col gap-2">
+                        {needsCollection(parcel) && (
+                            <p className="rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-900">
+                                Collect first from {parcel.pickupContactName || "the sender"}
+                                {parcel.pickupLocationName || parcel.pickupAddress ? ` at ${parcel.pickupLocationName || parcel.pickupAddress}` : ""}
+                            </p>
+                        )}
                         <div className="flex items-center gap-2">
                             <PhoneIcon className="w-4 h-4 text-[#5d5d5d]" />
                             <a
@@ -642,7 +650,7 @@ export const ParcelSelection = (): JSX.Element => {
                                 <div className="flex flex-col gap-4">
                                     {parcelsToPlan.some((p) => p.receiverLatitude != null && p.receiverLongitude != null) && (
                                         <p className="text-sm text-[#5d5d5d]">
-                                            The best order to deliver these parcels, starting and ending at the station. Move stops up or down if needed, then assign.
+                                            The best order to deliver these parcels, starting and ending at the station. Pickup requests are collected before they're delivered. Move stops up or down if needed, then assign.
                                         </p>
                                     )}
                                     <RoutePlanPanel
