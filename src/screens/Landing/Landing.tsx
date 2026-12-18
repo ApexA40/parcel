@@ -299,6 +299,7 @@ export const Landing = (): JSX.Element => {
         { label: "How it works", href: "#how-it-works" },
         { label: "Pricing", href: "#pricing" },
         { label: "Partners", href: "#customers" },
+        { label: "Storage Hub", href: "/storage-hub" },
     ];
 
     return (
