@@ -11,7 +11,7 @@ import {
     type BookingStatus, type DueState, type IncidentCategory, type IncidentStatus, type ItemStatus, type PhotoKind, type PhotoRef, type StoragePolicy,
 } from "../../utils/storageRules";
 import { Btn, Modal, Pill, type Tone } from "../Fleet/fleetUi";
-import { hasTorch, openBackCamera, setTorch } from "../../utils/camera";
+import { hasTorch, openBackCamera, openPlainBackCamera, setTorch, waitForPicture } from "../../utils/camera";
 
 export const ITEM_TONE: Record<ItemStatus, Tone> = {
     EXPECTED: "gray", RECEIVED: "blue", IN_STORAGE: "green", MOVEMENT_PENDING: "blue", READY_FOR_COLLECTION: "orange",
@@ -311,12 +311,26 @@ const CameraScan = ({ onCode, onClose }: { onCode: (code: string) => void; onClo
         let stop = false;
         (async () => {
             try {
-                const stream = await openBackCamera();
-                if (stop) { stream.getTracks().forEach((t) => t.stop()); return; }
-                streamRef.current = stream;
-                if (hasTorch(stream)) setTorchOn(false);
-                video.current!.srcObject = stream;
-                await video.current!.play();
+                const show = async (stream: MediaStream) => {
+                    if (stop) { stream.getTracks().forEach((t) => t.stop()); return false; }
+                    streamRef.current = stream;
+                    const v = video.current!;
+                    v.srcObject = stream;
+                    await v.play().catch(() => { /* iOS may need the metadata first; retried below */ });
+                    if (!v.videoWidth) await new Promise((r) => { v.onloadedmetadata = r; setTimeout(r, 1500); });
+                    await v.play().catch(() => null);
+                    return waitForPicture(v);
+                };
+                let ok = await show(await openBackCamera());
+                if (stop) return;
+                if (!ok) {
+                    // Black picture (seen on some iPhones): start again with the plainest camera request.
+                    streamRef.current?.getTracks().forEach((t) => t.stop());
+                    ok = await show(await openPlainBackCamera());
+                    if (stop) return;
+                    if (!ok) throw new Error("no picture");
+                }
+                if (hasTorch(streamRef.current)) setTorchOn(false);
                 const detect = await makeDetector();
                 const loop = async () => {
                     if (stop) return;
@@ -328,7 +342,7 @@ const CameraScan = ({ onCode, onClose }: { onCode: (code: string) => void; onClo
             } catch (e: any) {
                 setErr(e?.name === "NotAllowedError"
                     ? "Camera permission was refused. Allow the camera for this site in the browser settings, or take a photo of the label instead."
-                    : "The live camera didn't start on this phone. Take a photo of the label instead, or type the code.");
+                    : "The live camera didn't show a picture on this phone. Tap Take a photo instead (it uses the phone's camera and reads the code from the photo), or type the code.");
             }
         })();
         return () => { stop = true; streamRef.current?.getTracks().forEach((t) => t.stop()); streamRef.current = null; };
