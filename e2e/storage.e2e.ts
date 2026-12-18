@@ -51,11 +51,9 @@ test("check in, put away and release a student's item", async ({ page }) => {
 
     // Step 2: one item
     await page.locator('input[type="file"]').first().setInputFiles({ name: "bag.png", mimeType: "image/png", buffer: png });
-    await expect(page.getByRole("img", { name: "Photo you just took" })).toBeVisible(); // full-size check before upload
-    await page.getByRole("button", { name: "Use photo" }).click();
-    await expect(page.getByRole("dialog", { name: "Check the photo" })).toBeHidden();
-    await expect(page.locator("main img").first()).toBeVisible();
-    await page.getByRole("button", { name: "View whole item" }).click(); // tap to see it large
+    // The phone's camera already asked "Use photo": no second check; it uploads in the background.
+    await expect(page.getByRole("button", { name: "Use photo" })).toHaveCount(0);
+    await page.getByRole("button", { name: "View whole item", exact: true }).click(); // once saved, tap to see it large
     await expect(page.getByRole("dialog", { name: "Photo" }).getByRole("img", { name: "Whole item" })).toBeVisible();
     await page.getByRole("button", { name: "Close photo" }).click();
     await page.getByLabel("What is it").selectOption({ index: 1 });
