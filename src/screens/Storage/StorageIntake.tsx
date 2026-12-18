@@ -16,7 +16,7 @@ import {
 import { Btn, Card, Check, Field, Input, Select, TextArea, fromDateInput, money, toDateInput, useSubmit } from "../Fleet/fleetUi";
 import { useDraft, writeDraft } from "../Contact/ccDraft";
 import { useStorage } from "./StorageHub";
-import { Kv, LabelPrint, StoragePhotoInput, itemLabel } from "./storageUi";
+import { Kv, LabelPrint, StoragePhotoInput, itemLabel, usePhotoUploadsPending } from "./storageUi";
 
 type Step = 0 | 1 | 2;
 interface Draft {
@@ -71,7 +71,9 @@ export const StorageIntake = () => {
         setErrors(e);
         return !Object.keys(e).length;
     };
-    const next = () => { if (checkStep(d.step)) set({ step: (d.step + 1) as Step }); else showToast("Check the highlighted fields", "error"); };
+    const uploading = usePhotoUploadsPending();
+    const waitForPhotos = () => { if (!uploading) return false; showToast("Wait a moment: photos are still uploading", "error"); return true; };
+    const next = () => { if (d.step === 1 && waitForPhotos()) return; if (checkStep(d.step)) set({ step: (d.step + 1) as Step }); else showToast("Check the highlighted fields", "error"); };
 
     const lookupReturning = async () => {
         if (!normPhone(d.customer.phone)) return;
@@ -80,6 +82,7 @@ export const StorageIntake = () => {
     };
 
     const submit = async () => {
+        if (waitForPhotos()) return;
         if (!checkStep(2)) { showToast("Check the highlighted fields", "error"); return; }
         const amount = Number(d.pay.amount);
         const b = await s.run(() => storageService.createBooking({
@@ -228,7 +231,7 @@ export const StorageIntake = () => {
                 {d.step > 0 && <Btn kind="outline" onClick={() => set({ step: (d.step - 1) as Step })}>Back</Btn>}
                 <Btn kind="ghost" onClick={() => { if (window.confirm("Clear this intake and start again?")) { setD(fresh()); setErrors({}); setReturning(null); } }}>Start again</Btn>
                 <span className="ml-auto" />
-                {d.step < 2 ? <Btn onClick={next}>Next</Btn> : <Btn onClick={submit} disabled={s.busy}>{s.busy ? "Saving…" : "Save booking"}</Btn>}
+                {d.step < 2 ? <Btn onClick={next}>{d.step === 1 && uploading ? `Uploading ${uploading} photo${uploading > 1 ? "s" : ""}…` : "Next"}</Btn> : <Btn onClick={submit} disabled={s.busy}>{s.busy ? "Saving…" : "Save booking"}</Btn>}
             </div>
         </div>
     );
