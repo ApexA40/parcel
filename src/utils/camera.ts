@@ -6,10 +6,14 @@
  * switch on continuous autofocus where the phone allows it.
  */
 
-/** The main back lens from the camera list: a back camera that isn't ultra-wide, telephoto or macro. */
+/**
+ * The main back lens on Android ("camera2 0, facing back"): a back camera that isn't ultra-wide, telephoto or macro.
+ * Returns null on iPhone and anything else: Safari's own back camera already switches lenses (including macro for
+ * close labels), and forcing one lens there can leave the picture black or out of focus.
+ */
 export const pickMainBackCamera = (devices: { deviceId: string; label: string; kind: string }[]): string | null => {
     const cams = devices.filter((d) => d.kind === "videoinput" && d.deviceId);
-    const back = cams.filter((d) => /back|rear|environment|facing back/i.test(d.label));
+    const back = cams.filter((d) => /facing back/i.test(d.label));
     if (!back.length) return null;
     const plain = back.filter((d) => !/ultra|tele|macro|depth|infrared|ir camera/i.test(d.label));
     const pool = plain.length ? plain : back;
@@ -29,6 +33,21 @@ const sharpen = async (track: MediaStreamTrack) => {
         if (advanced.length) await track.applyConstraints({ advanced } as any);
     } catch { /* not supported: keep the defaults */ }
 };
+
+/** Opens the back camera with nothing extra: the fallback when the HD picture stays black. */
+export const openPlainBackCamera = () =>
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+
+/** True once the video is showing real frames. */
+export const waitForPicture = (v: HTMLVideoElement, ms = 3000) => new Promise<boolean>((resolve) => {
+    const t0 = Date.now();
+    const check = () => {
+        if (v.videoWidth > 0 && v.readyState >= 2) return resolve(true);
+        if (Date.now() - t0 > ms) return resolve(false);
+        setTimeout(check, 100);
+    };
+    check();
+});
 
 /** Starts the back camera for scanning. Throws the browser's error (e.g. NotAllowedError) if it can't. */
 export const openBackCamera = async (): Promise<MediaStream> => {
