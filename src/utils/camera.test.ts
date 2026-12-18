@@ -12,13 +12,13 @@ describe("choosing the back lens for scanning", () => {
         ])).toBe("main");
     });
 
-    it("skips iPhone ultra-wide and telephoto lenses", () => {
+    it("leaves the iPhone on Safari's own back camera (no lens switching)", () => {
         expect(pickMainBackCamera([
             cam("uw", "Back Ultra Wide Camera"),
-            cam("tele", "Back Telephoto Camera"),
+            cam("triple", "Back Triple Camera"),
             cam("main", "Back Camera"),
             cam("front", "Front Camera"),
-        ])).toBe("main");
+        ])).toBeNull();
     });
 
     it("gives up when it can't tell which camera is at the back", () => {
