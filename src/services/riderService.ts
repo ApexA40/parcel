@@ -44,6 +44,17 @@ interface RiderParcelResponse {
     receiverLatitude?: number;
     receiverLongitude?: number;
     receiverLocationName?: string;
+    /** "PICKUP" for a pickup request: the rider collects from the pickup point first, then delivers. */
+    typeofParcel?: string;
+    /** Set once the parcel has been collected from the pickup point. */
+    pickedUp?: boolean;
+    pickupAddress?: string;
+    pickupLatitude?: number;
+    pickupLongitude?: number;
+    pickupLocationName?: string;
+    pickupContactName?: string;
+    pickupContactPhoneNumber?: string;
+    pickupInstructions?: string;
     pod?: boolean;
     delivered?: boolean;
     cancelled?: boolean;
@@ -211,6 +222,15 @@ class RiderService {
                     receiverLatitude: parcelItem.receiverLatitude ?? undefined,
                     receiverLongitude: parcelItem.receiverLongitude ?? undefined,
                     receiverLocationName: parcelItem.receiverLocationName ?? undefined,
+                    typeofParcel: parcelItem.typeofParcel ?? undefined,
+                    pickedUp: parcelItem.pickedUp ?? undefined,
+                    pickupAddress: parcelItem.pickupAddress ?? undefined,
+                    pickupLatitude: parcelItem.pickupLatitude ?? undefined,
+                    pickupLongitude: parcelItem.pickupLongitude ?? undefined,
+                    pickupLocationName: parcelItem.pickupLocationName ?? undefined,
+                    pickupContactName: parcelItem.pickupContactName ?? undefined,
+                    pickupContactPhoneNumber: parcelItem.pickupContactPhoneNumber ?? undefined,
+                    pickupInstructions: parcelItem.pickupInstructions ?? undefined,
                     recieverPhoneNumber: receiverPhone, // Map receiverPhoneNumber to recieverPhoneNumber (typo in interface)
                     shelfName: parcelItem.shelfName,
                     shelfId: parcelItem.shelfId,
@@ -385,6 +405,10 @@ class RiderService {
             console.log(">>>>>>>>>>>+++++>>>>>>>>>>");
             console.log(requestBody);
             console.log(">>>>>>>>>>>+++++>>>>>>>>>>");
+            // Collected from the pickup point (pickup requests): say which parcel.
+            if (status === "PICKED_UP" && parcelId) {
+                requestBody.parcelId = parcelId;
+            }
             // Include fields for RETURNED status
             if (status === "RETURNED") {
                 if (reason) {

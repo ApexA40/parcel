@@ -822,7 +822,11 @@ on("put", /^\/api-rider\/(?:manager\/)?assignments\/([^/]+)\/status$/, ({ match,
             p.deliveryDate = Date.now();
         });
     }
-    else a.status = body?.status ?? a.status;
+    else {
+        a.status = body?.status ?? a.status;
+        // Collected from the pickup point (pickup requests).
+        if (body?.status === "PICKED_UP") a.parcels.filter((p: any) => (!body?.parcelId || p.parcelId === body.parcelId) && p.typeofParcel === "PICKUP").forEach((p: any) => { p.pickedUp = true; });
+    }
     return serializeAssignment(a);
 });
 on("put", /^\/api-rider\/rider-status$/, () => ok("Status updated"));

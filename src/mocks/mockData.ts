@@ -519,6 +519,32 @@ assignedParcels.forEach((p, idx) => {
     });
 });
 
+// One of rider-1's jobs is a pickup request: collect at East Legon first, then deliver.
+{
+    const job = ASSIGNMENTS.find((a) => a.riderId === "rider-1" && a.parcels[0]?.receiverLatitude != null && ASSIGNMENTS.indexOf(a) > 0);
+    const p: any = job?.parcels[0];
+    if (p) {
+        Object.assign(p, {
+            typeofParcel: "PICKUP", pickedUp: false, homeDelivery: true,
+            pickupAddress: "Lagos Avenue, East Legon, Accra", pickupLatitude: 5.6359, pickupLongitude: -0.1576, pickupLocationName: "A&C Mall, East Legon",
+            pickupLocationSource: "SEARCH", pickupContactName: "Kwame Asante", pickupContactPhoneNumber: "+233244112233",
+            pickupInstructions: "Ask for Kwame at the pharmacy counter.", pickUpCost: 10,
+        });
+    }
+}
+
+// A pickup request waiting for a rider: the route planner adds its pickup point before the delivery.
+{
+    const p: any = PARCELS.find((x) => x.officeId === HOME_OFFICE.id && x.homeDelivery && !x.delivered && !x.parcelAssigned && !x.returned && x.receiverLatitude != null);
+    if (p) {
+        Object.assign(p, {
+            typeofParcel: "PICKUP", pickedUp: false,
+            pickupAddress: "Osu Oxford Street, Accra", pickupLatitude: 5.5560, pickupLongitude: -0.1820, pickupLocationName: "Koala Supermarket, Osu",
+            pickupLocationSource: "SEARCH", pickupContactName: "Abena Owusu", pickupContactPhoneNumber: "+233209998877", pickUpCost: 10,
+        });
+    }
+}
+
 // Completed: spread across riders and days. rider-1 gets a good history.
 deliveredHomeParcels.forEach((p, idx) => {
     const rider = idx % 2 === 0 ? RIDERS[0] : RIDERS[1 + (idx % 4)];
@@ -591,7 +617,9 @@ const PARCEL_FIELDS = ["parcelId", "barCode", "parcelDescription", "inboundCost"
     "receiverLatitude", "receiverLongitude", "receiverLocationName", "receiverPlaceId", "receiverLocationSource"];
 const PARCEL_INFO_FIELDS = ["parcelId", "receiverName", "receiverPhoneNumber", "alternativePhoneNumber", "receiverAddress", "senderName", "senderPhoneNumber", "parcelAmount", "parcelWeight", "payed", "returned", "delivered", "paymentMethod", "inboundCost", "deliveryCost", "imageUrls", "storageCost", "pickUpCost", "pickedUp", "homeDelivery", "vehicleNumber", "driverName", "driverPhoneNumber", "driverId", "officeId", "shelfName", "inboudPayed", "shelfId", "typeofParcel", "pickupAddress", "pickupContactName", "pickupContactPhoneNumber", "pickupInstructions", "deliveryAddress", "deliveryContactName", "deliveryContactPhoneNumber", "specialInstructions", "pod", "itemCost", "fragile",
     // Proposed: pinned delivery location (docs/BACKEND_HANDOFF.md)
-    "receiverLatitude", "receiverLongitude", "receiverLocationName"];
+    "receiverLatitude", "receiverLongitude", "receiverLocationName",
+    // Pickup requests: where the rider collects first (ParcelInfo on the backend has these)
+    "pickupLatitude", "pickupLongitude", "pickupLocationName"];
 export const USER_FIELDS = ["userId", "name", "officeId", "companyId", "phoneNumber", "email", "availability", "status", "officeIds", "role", "departmentRole", "deviceImei", "createdAt", "updatedAt"];
 
 export const only = (obj: Record<string, any>, fields: string[]) =>
