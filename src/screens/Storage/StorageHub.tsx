@@ -151,7 +151,7 @@ export const StorageHub = () => {
                         </label>
                     )}
                 </div>
-                {!facilities.length && !value.can("settings") ? <ErrorNote message="You aren't assigned to a facility yet. Ask your administrator." />
+                {!facilities.length && !value.can("settings") ? <ErrorNote message="You aren't assigned to a storage facility yet. A company admin creates facilities in Storage Hub → Settings, then adds you to one on the Staff page." />
                     : !facilities.length && section !== "settings" && section !== "staff" ? <FirstFacility /> : <RouteSuspense>{body}</RouteSuspense>}
             </div>
         </Ctx.Provider>
