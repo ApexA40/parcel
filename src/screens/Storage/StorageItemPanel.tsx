@@ -10,7 +10,7 @@ import {
 } from "../../utils/storageRules";
 import { Btn, ErrorNote, Field, Loading, Modal, Select, TextArea, dayTime, useLoad, useSubmit } from "../Fleet/fleetUi";
 import { useStorage } from "./StorageHub";
-import { ItemStatusPill, Kv, LabelPrint, PhotoStrip, StoragePhotoInput, itemLabel } from "./storageUi";
+import { ItemStatusPill, Kv, LabelPrint, PhotoStrip, StoragePhotoInput, itemLabel, photoUploadsPending } from "./storageUi";
 
 export const ItemPanel = ({ itemId, onClose, onChanged }: { itemId: string; onClose: () => void; onChanged?: () => void }) => {
     const { can, supervisor, go, facilityName, locations } = useStorage();
@@ -118,6 +118,7 @@ const AddPhoto = ({ item, onClose, onDone }: { item: Item; onClose: () => void; 
     const [photos, setPhotos] = useState<PhotoRef[]>([]);
     const s = useSubmit();
     const save = async () => {
+        if (photoUploadsPending()) { showToast("Wait a moment: photos are still uploading", "error"); return; }
         for (const p of photos) if (!(await s.run(() => storageService.addItemPhoto(item.id, p.photoId), showToast))) return;
         showToast("Photos added", "success");
         onDone();
@@ -138,6 +139,7 @@ export const OpenException = ({ items, bookingId, onClose, onDone, initial }: { 
     const [evidence, setEvidence] = useState<PhotoRef[]>([]);
     const [errors, setErrors] = useState<Record<string, string>>({});
     const save = async () => {
+        if (photoUploadsPending()) { showToast("Wait a moment: photos are still uploading", "error"); return; }
         const e = incidentProblems({ category, description, itemIds: items.map((i) => i.id), bookingId });
         setErrors(e);
         if (Object.keys(e).length) return;

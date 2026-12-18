@@ -10,7 +10,7 @@ import {
 import { Btn, Card, Check, Empty, ErrorNote, Field, Loading, Modal, Pill, Select, Table, TextArea, dayTime, useLoad, useSubmit } from "../Fleet/fleetUi";
 import { useStorage } from "./StorageHub";
 import { ItemPanel } from "./StorageItemPanel";
-import { IncidentStatusPill, Kv, PhotoStrip, StoragePhotoInput } from "./storageUi";
+import { IncidentStatusPill, Kv, PhotoStrip, StoragePhotoInput, photoUploadsPending } from "./storageUi";
 
 const SEV_TONE = { LOW: "gray", MEDIUM: "amber", HIGH: "red" } as const;
 
@@ -66,6 +66,7 @@ const IncidentView = ({ id, onClose, onChanged }: { id: string; onClose: () => v
     const inc = x.data;
     const open = inc && (inc.status === "OPEN" || inc.status === "INVESTIGATING");
     const addAction = async () => {
+        if (photoUploadsPending()) { showToast("Wait a moment: photos are still uploading", "error"); return; }
         if (await s.run(() => storageService.incidentAction(id, { note, evidencePhotoIds: evidence.map((p) => p.photoId), status: investigating ? "INVESTIGATING" : undefined }), showToast, "Added")) {
             setNote(""); setEvidence([]); setInvestigating(false); x.reload(); onChanged();
         }

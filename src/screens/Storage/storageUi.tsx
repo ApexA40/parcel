@@ -200,57 +200,88 @@ export const shrink = async (f: File): Promise<File> => {
 };
 
 const KIND_LABEL: Record<PhotoKind, string> = { OVERALL: "Whole item", DETAIL: "Close-up", SEAL: "Seal / tag", DAMAGE: "Damage", LABEL: "Label", EVIDENCE: "Evidence", OTHER: "Other" };
+/** Photos still uploading anywhere on the page, so a form can wait for them before it saves. */
+const pendingUploads = new Set<string>();
+const pendingListeners = new Set<(n: number) => void>();
+const setPending = (id: string, on: boolean) => {
+    if (on) pendingUploads.add(id); else pendingUploads.delete(id);
+    pendingListeners.forEach((l) => l(pendingUploads.size));
+};
+/** How many photos are still uploading (0 when the form can be saved). */
+export const usePhotoUploadsPending = () => {
+    const [n, setN] = useState(pendingUploads.size);
+    useEffect(() => { pendingListeners.add(setN); return () => { pendingListeners.delete(setN); }; }, []);
+    return n;
+};
+export const photoUploadsPending = () => pendingUploads.size;
+
+type Upload = { key: string; url: string; file: File; kind: PhotoKind; progress: number | null; error: string | null };
+
 /**
- * Takes photos with the phone camera. Each photo is shown full size first, so staff can check it's clear and
- * retake it if not, before it is uploaded privately.
+ * Takes photos with the phone camera. The phone's own camera already asks "Retake / Use photo", so the photo
+ * is added straight away and uploads in the background while staff carry on with the form. A photo that
+ * didn't upload stays on screen with "Tap to retry"; tap any photo to see it full size.
  */
 export const StoragePhotoInput = ({ photos, onChange, kinds = ["OVERALL", "DETAIL", "SEAL", "DAMAGE"], max = 6, error }: {
     photos: PhotoRef[]; onChange: (p: PhotoRef[]) => void; kinds?: PhotoKind[]; max?: number; error?: string;
 }) => {
     const [kind, setKind] = useState<PhotoKind>(photos.some((p) => p.kind === "OVERALL") ? kinds.find((k) => k !== "OVERALL") ?? kinds[0] : kinds[0]);
-    const [busy, setBusy] = useState(false);
     const [err, setErr] = useState<string | null>(null);
-    const [check, setCheck] = useState<{ file: File; url: string } | null>(null);
-    const [progress, setProgress] = useState<number | null>(null);
+    const [uploads, setUploads] = useState<Upload[]>([]);
     const [open, setOpen] = useState<number | null>(null);
+    const [preview, setPreview] = useState<string | null>(null);
     const camera = useRef<HTMLInputElement>(null);
     const gallery = useRef<HTMLInputElement>(null);
+    // The latest photos, so an upload that finishes later adds to the current list rather than an old one.
+    const latest = useRef(photos);
+    latest.current = photos;
+    const alive = useRef(true);
+    useEffect(() => () => { alive.current = false; }, []);
+
+    const patch = (key: string, p: Partial<Upload>) => { if (alive.current) setUploads((u) => u.map((x) => (x.key === key ? { ...x, ...p } : x))); };
+    const send = async (up: Upload) => {
+        setPending(up.key, true);
+        patch(up.key, { progress: 0, error: null });
+        try {
+            const f = await shrink(up.file);
+            if (f.size > 8 * 1024 * 1024) { patch(up.key, { progress: null, error: "Too large. Retake it." }); return; }
+            const onProgress = (n: number) => patch(up.key, { progress: n });
+            let r = await storageService.uploadPhoto(f, up.kind, onProgress);
+            if (!r.success && !r.status) r = await storageService.uploadPhoto(f, up.kind, onProgress); // a dropped connection: try once more
+            if (!r.success || !r.data?.photoId) {
+                const why = !r.success
+                    ? (r.status ? `${r.message} (error ${r.status})` : "No connection to the server")
+                    : "The server didn't confirm the photo";
+                patch(up.key, { progress: null, error: why });
+                return;
+            }
+            local.set(r.data.photoId, up.url);
+            if (r.data.url) rememberPhoto(r.data.photoId, fullUrl(r.data.url));
+            if (alive.current) setUploads((u) => u.filter((x) => x.key !== up.key));
+            const kindDone = (r.data.kind as PhotoKind) ?? up.kind;
+            onChange([...latest.current, { photoId: r.data.photoId, kind: kindDone, takenAt: r.data.takenAt, takenByName: r.data.takenByName }]);
+        } finally {
+            setPending(up.key, false);
+        }
+    };
 
     const pick = (files: FileList | null) => {
         const f = files?.[0];
         if (!f) return;
         if (!f.type.startsWith("image/") && !/\.(jpe?g|png|webp|heic|heif)$/i.test(f.name)) { setErr("That isn't a photo. Take or choose a picture."); return; }
         setErr(null);
-        if (check) URL.revokeObjectURL(check.url);
-        setCheck({ file: f, url: URL.createObjectURL(f) });
-    };
-    const discard = () => { if (check) URL.revokeObjectURL(check.url); setCheck(null); };
-    const retake = () => { discard(); camera.current?.click(); };
-    const use = async () => {
-        if (!check) return;
-        setBusy(true);
-        setErr(null);
-        setProgress(null);
-        const f = await shrink(check.file);
-        if (f.size > 8 * 1024 * 1024) { setBusy(false); setErr("This photo is too large (over 8 MB). Retake it, or choose a smaller one."); return; }
-        let r = await storageService.uploadPhoto(f, kind, setProgress);
-        if (!r.success && !r.status) { setProgress(null); r = await storageService.uploadPhoto(f, kind, setProgress); } // a dropped connection: try once more
-        setBusy(false);
-        setProgress(null);
-        if (!r.success) {
-            setErr(r.status ? r.message
-                : `The photo didn't upload (${Math.round(f.size / 1024)} KB). Check the internet connection and tap Use photo again. If it keeps failing, tell your admin: the server may be refusing photo uploads.`);
-            return;
-        }
-        if (!r.data?.photoId) { setErr("The server didn't confirm the photo. Tap Use photo again."); return; }
-        local.set(r.data.photoId, check.url);
-        if (r.data.url) rememberPhoto(r.data.photoId, fullUrl(r.data.url));
-        setCheck(null);
-        const next = [...photos, { photoId: r.data.photoId, kind: r.data.kind ?? kind, takenAt: r.data.takenAt, takenByName: r.data.takenByName }];
-        onChange(next);
+        const up: Upload = { key: `${Date.now()}-${Math.random().toString(36).slice(2)}`, url: URL.createObjectURL(f), file: f, kind, progress: 0, error: null };
+        setUploads((u) => [...u, up]);
         if (kind === "OVERALL") setKind(kinds.find((k) => k !== "OVERALL") ?? kind);
+        void send(up);
     };
-    useEffect(() => () => { if (check) URL.revokeObjectURL(check.url); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    const drop = (key: string) => setUploads((u) => {
+        const x = u.find((y) => y.key === key);
+        if (x) URL.revokeObjectURL(x.url);
+        return u.filter((y) => y.key !== key);
+    });
+    const count = photos.length + uploads.length;
+    const failed = uploads.some((u) => u.error);
 
     return (
         <div className="mt-1 space-y-2">
@@ -262,14 +293,27 @@ export const StoragePhotoInput = ({ photos, onChange, kinds = ["OVERALL", "DETAI
                         <button type="button" aria-label="Remove photo" onClick={() => onChange(photos.filter((x) => x.photoId !== p.photoId))} className="absolute right-0.5 top-0.5 rounded-full bg-black/60 p-1 text-white"><X className="h-3.5 w-3.5" /></button>
                     </div>
                 ))}
-                {photos.length < max && (
+                {uploads.map((u) => (
+                    <div key={u.key} className="relative h-24 w-24 overflow-hidden rounded-lg bg-gray-100">
+                        <button type="button" aria-label={u.error ? "Retry uploading photo" : `View ${KIND_LABEL[u.kind].toLowerCase()} photo`}
+                            onClick={() => (u.error ? void send(u) : setPreview(u.url))} className="block h-full w-full">
+                            <img src={u.url} alt="" className="h-full w-full object-cover" />
+                        </button>
+                        <div className={`pointer-events-none absolute inset-x-0 bottom-0 px-1 py-0.5 text-center text-[10px] font-medium text-white ${u.error ? "bg-red-600/90" : "bg-black/60"}`}>
+                            {u.error ? "Not saved · tap to retry" : u.progress && u.progress < 100 ? `Uploading ${u.progress}%` : u.progress === 100 ? "Saving…" : "Uploading…"}
+                        </div>
+                        {!u.error && <Loader2 className="pointer-events-none absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 animate-spin text-white drop-shadow" />}
+                        {u.error && <button type="button" aria-label="Remove photo" onClick={() => drop(u.key)} className="absolute right-0.5 top-0.5 rounded-full bg-black/60 p-1 text-white"><X className="h-3.5 w-3.5" /></button>}
+                    </div>
+                ))}
+                {count < max && (
                     <div className="flex flex-col gap-1">
                         <label className={`flex h-24 w-28 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed px-2 text-center text-[11px] hover:bg-gray-50 ${error ? "border-red-400 text-red-600" : "border-[#d1d1d1] text-[#6b7280]"}`}>
                             <Camera className="h-5 w-5" />
                             {`Take ${KIND_LABEL[kind].toLowerCase()} photo`}
-                            <input ref={camera} type="file" accept="image/*" capture="environment" className="hidden" disabled={busy} aria-label={`Take ${KIND_LABEL[kind].toLowerCase()} photo`} onChange={(e) => { pick(e.target.files); e.target.value = ""; }} />
+                            <input ref={camera} type="file" accept="image/*" capture="environment" className="hidden" aria-label={`Take ${KIND_LABEL[kind].toLowerCase()} photo`} onChange={(e) => { pick(e.target.files); e.target.value = ""; }} />
                         </label>
-                        <button type="button" onClick={() => gallery.current?.click()} disabled={busy} className="text-[11px] text-[#ea690c] underline-offset-2 hover:underline">Choose from gallery</button>
+                        <button type="button" onClick={() => gallery.current?.click()} className="text-[11px] text-[#ea690c] underline-offset-2 hover:underline">Choose from gallery</button>
                         <input ref={gallery} type="file" accept="image/*" className="hidden" tabIndex={-1} aria-hidden="true" onChange={(e) => { pick(e.target.files); e.target.value = ""; }} />
                     </div>
                 )}
@@ -282,28 +326,14 @@ export const StoragePhotoInput = ({ photos, onChange, kinds = ["OVERALL", "DETAI
                     ))}
                 </div>
             )}
-            {(err || error) && !check && <p className="text-xs text-red-600">{err || error}</p>}
+            {failed && <p className="text-xs text-red-600">A photo didn't save: {uploads.find((u) => u.error)?.error}. Tap it to try again, or remove it.</p>}
+            {(err || error) && <p className="text-xs text-red-600">{err || error}</p>}
             {open != null && <PhotoViewer photos={photos} start={open} onClose={() => setOpen(null)} />}
-            {check && createPortal(
-                <div role="dialog" aria-modal="true" aria-label="Check the photo" className="fixed inset-0 z-[100] flex flex-col bg-black text-white">
-                    <div className="flex items-center gap-3 px-4 py-3">
-                        <div className="min-w-0 flex-1">
-                            <p className="text-sm font-medium">Check the photo · {KIND_LABEL[kind]}</p>
-                            <p className="text-xs text-white/60">Is the item clear and in focus? Retake it if not.</p>
-                        </div>
-                        <button type="button" aria-label="Cancel" onClick={discard} disabled={busy} className="rounded-full bg-white/10 p-2 hover:bg-white/20"><X className="h-5 w-5" /></button>
-                    </div>
-                    <div className="flex min-h-0 flex-1 items-center justify-center px-2">
-                        <img src={check.url} alt="Photo you just took" className="max-h-full max-w-full rounded object-contain"
-                            onError={() => setErr("This phone can't show a preview of that photo. You can still use it, or retake it.")} />
-                    </div>
-                    {err && <p className="px-4 pt-2 text-center text-sm text-red-300">{err}</p>}
-                    <div className="flex gap-3 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
-                        <button type="button" onClick={retake} disabled={busy} className="flex-1 rounded-xl bg-white/10 py-3 text-sm font-medium hover:bg-white/20 disabled:opacity-50">Retake</button>
-                        <button type="button" onClick={use} disabled={busy} className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#ea690c] py-3 text-sm font-medium disabled:opacity-60">
-                            {busy && <Loader2 className="h-4 w-4 animate-spin" />}{busy ? (progress != null && progress < 100 ? `Uploading ${progress}%` : "Saving photo") : "Use photo"}
-                        </button>
-                    </div>
+            {preview && createPortal(
+                <div role="dialog" aria-modal="true" aria-label="Photo" className="fixed inset-0 z-[100] flex flex-col bg-black text-white" onClick={() => setPreview(null)}>
+                    <div className="flex items-center px-4 py-3 text-sm"><span>Uploading…</span>
+                        <button type="button" aria-label="Close photo" className="ml-auto rounded-full bg-white/10 p-2"><X className="h-5 w-5" /></button></div>
+                    <div className="flex min-h-0 flex-1 items-center justify-center px-2 pb-4"><img src={preview} alt="Photo being uploaded" className="max-h-full max-w-full rounded object-contain" /></div>
                 </div>,
                 document.body,
             )}
