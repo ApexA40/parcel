@@ -147,18 +147,53 @@ export const PhotoStrip = ({ photos, size = "h-16 w-16" }: { photos: PhotoRef[];
     );
 };
 
-/** Phone photos are large; shrink to 2048 px JPEG before upload. Falls back to the original. */
-const shrink = async (f: File): Promise<File> => {
+/** Target for uploads: many servers turn away files over 1 MB, and a smaller file also uploads faster on mobile data. */
+export const PHOTO_MAX_PX = 1600;
+export const PHOTO_TARGET_BYTES = 900 * 1024;
+
+/** Decodes a photo: createImageBitmap where it works, else an <img> (older iPhones, HEIC on Safari). */
+const decode = async (f: File): Promise<{ src: CanvasImageSource; w: number; h: number; done: () => void }> => {
     try {
-        if (!/^image\/(jpeg|png|webp)/.test(f.type) || f.size < 900 * 1024 || typeof createImageBitmap === "undefined") return f;
-        const bmp = await createImageBitmap(f, { imageOrientation: "from-image" });
-        const scale = Math.min(1, 2048 / Math.max(bmp.width, bmp.height));
-        const c = document.createElement("canvas");
-        c.width = Math.round(bmp.width * scale);
-        c.height = Math.round(bmp.height * scale);
-        c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height);
-        const blob: Blob | null = await new Promise((res) => c.toBlob(res, "image/jpeg", 0.88));
-        return blob && blob.size < f.size ? new File([blob], f.name.replace(/\.\w+$/, ".jpg"), { type: "image/jpeg" }) : f;
+        const bmp = await createImageBitmap(f, { imageOrientation: "from-image" } as ImageBitmapOptions);
+        return { src: bmp, w: bmp.width, h: bmp.height, done: () => bmp.close?.() };
+    } catch {
+        const url = URL.createObjectURL(f);
+        const img = new Image();
+        img.src = url;
+        await img.decode();
+        return { src: img, w: img.naturalWidth, h: img.naturalHeight, done: () => URL.revokeObjectURL(url) };
+    }
+};
+const withTimeout = <T,>(p: Promise<T>, ms: number) => Promise.race([p, new Promise<never>((_, no) => setTimeout(() => no(new Error("timeout")), ms))]);
+
+/**
+ * Phone photos are 3–6 MB: re-encode every photo as a JPEG of at most 1600 px, lowering the quality until it's
+ * under 900 KB. Falls back to the original file if the phone can't decode it.
+ */
+export const shrink = async (f: File): Promise<File> => {
+    try {
+        if (/^image\/(jpeg|png|webp)/.test(f.type) && f.size <= 300 * 1024) return f;
+        const img = await withTimeout(decode(f), 10000);
+        try {
+            let scale = Math.min(1, PHOTO_MAX_PX / Math.max(img.w, img.h));
+            let best: Blob | null = null;
+            for (let attempt = 0; attempt < 6; attempt++) {
+                const c = document.createElement("canvas");
+                c.width = Math.max(1, Math.round(img.w * scale));
+                c.height = Math.max(1, Math.round(img.h * scale));
+                c.getContext("2d")!.drawImage(img.src, 0, 0, c.width, c.height);
+                const quality = [0.82, 0.72, 0.62][Math.min(attempt, 2)];
+                const blob: Blob | null = await new Promise((res) => c.toBlob(res, "image/jpeg", quality));
+                c.width = c.height = 0; // free the memory at once (iPhone Safari is tight on canvas memory)
+                if (!blob) break;
+                best = blob;
+                if (blob.size <= PHOTO_TARGET_BYTES) break;
+                if (attempt >= 2) scale *= 0.8;
+            }
+            return best ? new File([best], (f.name || "photo").replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" }) : f;
+        } finally {
+            img.done();
+        }
     } catch {
         return f;
     }
@@ -176,6 +211,7 @@ export const StoragePhotoInput = ({ photos, onChange, kinds = ["OVERALL", "DETAI
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState<string | null>(null);
     const [check, setCheck] = useState<{ file: File; url: string } | null>(null);
+    const [progress, setProgress] = useState<number | null>(null);
     const [open, setOpen] = useState<number | null>(null);
     const camera = useRef<HTMLInputElement>(null);
     const gallery = useRef<HTMLInputElement>(null);
@@ -194,11 +230,19 @@ export const StoragePhotoInput = ({ photos, onChange, kinds = ["OVERALL", "DETAI
         if (!check) return;
         setBusy(true);
         setErr(null);
+        setProgress(null);
         const f = await shrink(check.file);
         if (f.size > 8 * 1024 * 1024) { setBusy(false); setErr("This photo is too large (over 8 MB). Retake it, or choose a smaller one."); return; }
-        const r = await storageService.uploadPhoto(f, kind);
+        let r = await storageService.uploadPhoto(f, kind, setProgress);
+        if (!r.success && !r.status) { setProgress(null); r = await storageService.uploadPhoto(f, kind, setProgress); } // a dropped connection: try once more
         setBusy(false);
-        if (!r.success) { setErr(r.message); return; }
+        setProgress(null);
+        if (!r.success) {
+            setErr(r.status ? r.message
+                : `The photo didn't upload (${Math.round(f.size / 1024)} KB). Check the internet connection and tap Use photo again. If it keeps failing, tell your admin: the server may be refusing photo uploads.`);
+            return;
+        }
+        if (!r.data?.photoId) { setErr("The server didn't confirm the photo. Tap Use photo again."); return; }
         local.set(r.data.photoId, check.url);
         if (r.data.url) rememberPhoto(r.data.photoId, fullUrl(r.data.url));
         setCheck(null);
@@ -257,7 +301,7 @@ export const StoragePhotoInput = ({ photos, onChange, kinds = ["OVERALL", "DETAI
                     <div className="flex gap-3 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
                         <button type="button" onClick={retake} disabled={busy} className="flex-1 rounded-xl bg-white/10 py-3 text-sm font-medium hover:bg-white/20 disabled:opacity-50">Retake</button>
                         <button type="button" onClick={use} disabled={busy} className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#ea690c] py-3 text-sm font-medium disabled:opacity-60">
-                            {busy && <Loader2 className="h-4 w-4 animate-spin" />}{busy ? "Saving photo" : "Use photo"}
+                            {busy && <Loader2 className="h-4 w-4 animate-spin" />}{busy ? (progress != null && progress < 100 ? `Uploading ${progress}%` : "Saving photo") : "Use photo"}
                         </button>
                     </div>
                 </div>,

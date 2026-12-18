@@ -351,12 +351,16 @@ class StorageService {
     labelsPrinted = (itemIds: string[]) => this.call<{ count: number }>("post", "/labels/printed", { itemIds });
 
     // Photos: uploaded privately; shown through short-lived links only (SRS 6.2).
-    async uploadPhoto(file: File, kind: PhotoKind): Promise<Result<PhotoRef & { url: string }>> {
+    async uploadPhoto(file: File, kind: PhotoKind, onProgress?: (percent: number) => void): Promise<Result<PhotoRef & { url: string }>> {
         try {
             const form = new FormData();
-            form.append("file", file);
+            form.append("file", file, file.name || "photo.jpg");
             form.append("kind", kind);
-            const r = await this.c.post("/photos", form, { params: { kind }, headers: { "Content-Type": "multipart/form-data" }, timeout: 60000 });
+            // No Content-Type here: the browser adds multipart/form-data with its boundary.
+            const r = await this.c.post("/photos", form, {
+                params: { kind }, headers: { "Content-Type": undefined }, timeout: 90000,
+                onUploadProgress: (e) => { if (onProgress && e.total) onProgress(Math.round((e.loaded / e.total) * 100)); },
+            });
             return { success: true, data: photoIn(unwrap(r.data)) as PhotoRef & { url: string } };
         } catch (e) {
             return failure(e);
