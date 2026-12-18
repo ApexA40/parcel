@@ -1,5 +1,5 @@
 import { useMyStation } from "../../hooks/useMyStation";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   MapPinIcon,
   PackageIcon,
@@ -14,7 +14,10 @@ import { Label } from "../../components/ui/label";
 import { CostInput } from "../../components/ui/CostInput";
 import { Textarea } from "../../components/ui/textarea";
 import { useToast } from "../../components/ui/toast";
-import { validatePhoneNumber, normalizePhoneNumber } from "../../utils/dataHelpers";
+import { validatePhoneNumber } from "../../utils/dataHelpers";
+import pricingService from "../../services/pricingService";
+import type { DeliveryPriceTable } from "../../utils/deliveryPricing";
+import { ghPhoneInput, samePlace, tripKm, tripQuote } from "./pickupRules";
 import authService from "../../services/authService";
 import frontdeskService, { type ParcelRequest } from "../../services/frontdeskService";
 import { DeliveryLocationPicker, type DeliveryLocation } from "../../components/DeliveryLocationPicker";
@@ -76,7 +79,41 @@ export const PickupRequest = (): JSX.Element => {
   const [pickupPin, setPickupPin] = useState<DeliveryLocation | null>(null);
   const [deliveryPin, setDeliveryPin] = useState<DeliveryLocation | null>(null);
   const [mapAvailable, setMapAvailable] = useState(true);
-  const near = station?.latitude != null && station?.longitude != null ? { lat: station.latitude, lng: station.longitude } : undefined;
+  // Point to point: the station's own location plays no part. Searches favour places near the other
+  // pin once it's set, else near this device (only if location is already allowed; we never prompt).
+  const [here, setHere] = useState<{ lat: number; lng: number } | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    navigator.permissions?.query({ name: "geolocation" as PermissionName })
+      .then((st) => {
+        if (st.state !== "granted" || !live) return;
+        navigator.geolocation.getCurrentPosition((pos) => live && setHere({ lat: pos.coords.latitude, lng: pos.coords.longitude }), () => {}, { maximumAge: 600_000, timeout: 8000 });
+      })
+      .catch(() => {});
+    return () => { live = false; };
+  }, []);
+  const pickupNear = useMemo(() => (deliveryPin ? { lat: deliveryPin.lat, lng: deliveryPin.lng } : here), [deliveryPin?.lat, deliveryPin?.lng, here]);
+  const deliveryNear = useMemo(() => (pickupPin ? { lat: pickupPin.lat, lng: pickupPin.lng } : here), [pickupPin?.lat, pickupPin?.lng, here]);
+  // Addresses filled in from a pin follow the pin when it changes; typed addresses are left alone.
+  const autoAddress = useRef<{ pickup: string; delivery: string }>({ pickup: "", delivery: "" });
+
+  // Suggested delivery price: the station's price table over the pickup → delivery distance.
+  const [priceTable, setPriceTable] = useState<DeliveryPriceTable | null>(null);
+  useEffect(() => {
+    let live = true;
+    pricingService.getTable().then((r) => { if (live && r.success) setPriceTable(r.data); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+  const trip = tripQuote(priceTable, pickupPin, deliveryPin);
+  const tripSamePlace = samePlace(pickupPin, deliveryPin);
+  const lastSuggested = useRef<number | null>(null);
+  useEffect(() => {
+    if (!trip) return;
+    const suggested = Math.max(DELIVERY_COST_MIN, trip.price);
+    setForm((f) => (f.deliveryCost === undefined || f.deliveryCost === DELIVERY_COST_MIN || f.deliveryCost === lastSuggested.current ? { ...f, deliveryCost: suggested } : f));
+    lastSuggested.current = suggested;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trip?.price]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitSuccess, setSubmitSuccess] = useState(false);
 
@@ -88,9 +125,7 @@ export const PickupRequest = (): JSX.Element => {
   };
 
   const updatePhoneField = (key: "pickupContactPhone" | "recipientPhone", value: string) => {
-    const digits = value.replace(/\D/g, "").substring(0, 10);
-    const normalized = normalizePhoneNumber(digits);
-    setForm((prev) => ({ ...prev, [key]: normalized }));
+    setForm((prev) => ({ ...prev, [key]: ghPhoneInput(value) }));
   };
 
   const validate = (): boolean => {
@@ -120,6 +155,10 @@ export const PickupRequest = (): JSX.Element => {
     }
     if (mapAvailable && !deliveryPin) {
       showToast("Choose the delivery location: search a landmark or pin it on the map", "error");
+      return false;
+    }
+    if (tripSamePlace) {
+      showToast("The pickup and delivery points are the same place. Check both pins.", "error");
       return false;
     }
     if (!form.recipientName?.trim()) {
@@ -235,6 +274,8 @@ export const PickupRequest = (): JSX.Element => {
         setForm(freshForm());
         setPickupPin(null);
         setDeliveryPin(null);
+        autoAddress.current = { pickup: "", delivery: "" };
+        lastSuggested.current = null;
       } else {
         showToast(response.message || "Failed to submit pickup request", "error");
       }
@@ -250,6 +291,8 @@ export const PickupRequest = (): JSX.Element => {
     setForm(freshForm());
     setPickupPin(null);
     setDeliveryPin(null);
+    autoAddress.current = { pickup: "", delivery: "" };
+    lastSuggested.current = null;
     setSubmitSuccess(false);
   };
 
@@ -283,10 +326,14 @@ export const PickupRequest = (): JSX.Element => {
                     <p className="text-xs font-medium text-neutral-700 mb-1">Pickup point on map {mapAvailable && <span className="text-[#e22420]">*</span>}</p>
                     <DeliveryLocationPicker
                       value={pickupPin}
-                      near={near}
+                      near={pickupNear}
                       onChange={(loc) => {
                         setPickupPin(loc);
-                        if (loc && !form.pickupAddress.trim()) updateField("pickupAddress", loc.address || loc.name);
+                        const cur = form.pickupAddress.trim();
+                        if (loc && (!cur || cur === autoAddress.current.pickup)) {
+                          autoAddress.current.pickup = loc.address || loc.name;
+                          updateField("pickupAddress", autoAddress.current.pickup);
+                        }
                       }}
                       onAvailabilityChange={setMapAvailable}
                     />
@@ -311,9 +358,10 @@ export const PickupRequest = (): JSX.Element => {
                           type="tel"
                           value={form.pickupContactPhone.replace(/^\+233/, "")}
                           onChange={(e) => updatePhoneField("pickupContactPhone", e.target.value)}
-                          placeholder="XXXXXXXXX"
+                          placeholder="24 123 4567"
+                          inputMode="tel"
+                          autoComplete="off"
                           className="pl-12 border border-[#d1d1d1] h-9 text-sm"
-                          maxLength={10}
                         />
                       </div>
                     </div>
@@ -340,10 +388,14 @@ export const PickupRequest = (): JSX.Element => {
                     <p className="text-xs font-medium text-neutral-700 mb-1">Delivery point on map {mapAvailable && <span className="text-[#e22420]">*</span>}</p>
                     <DeliveryLocationPicker
                       value={deliveryPin}
-                      near={near}
+                      near={deliveryNear}
                       onChange={(loc) => {
                         setDeliveryPin(loc);
-                        if (loc && !form.deliveryAddress.trim()) updateField("deliveryAddress", loc.address || loc.name);
+                        const cur = form.deliveryAddress.trim();
+                        if (loc && (!cur || cur === autoAddress.current.delivery)) {
+                          autoAddress.current.delivery = loc.address || loc.name;
+                          updateField("deliveryAddress", autoAddress.current.delivery);
+                        }
                       }}
                     />
                   </div>
@@ -367,15 +419,29 @@ export const PickupRequest = (): JSX.Element => {
                           type="tel"
                           value={form.recipientPhone.replace(/^\+233/, "")}
                           onChange={(e) => updatePhoneField("recipientPhone", e.target.value)}
-                          placeholder="XXXXXXXXX"
+                          placeholder="24 123 4567"
+                          inputMode="tel"
+                          autoComplete="off"
                           className="pl-12 border border-[#d1d1d1] h-9 text-sm"
-                          maxLength={10}
                         />
                       </div>
                     </div>
                   </div>
                 </div>
               </div>
+
+              {pickupPin && deliveryPin && (
+                <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md px-3 py-2 text-xs ${tripSamePlace ? "bg-red-50 text-red-700" : "bg-orange-50 text-neutral-700"}`}>
+                  <MapPinIcon className="h-3.5 w-3.5 text-[#ea690c]" />
+                  {tripSamePlace ? (
+                    <span>The pickup and delivery points are the same place. Check both pins.</span>
+                  ) : (
+                    <span>
+                      Pickup <b>{pickupPin.name}</b> → delivery <b>{deliveryPin.name}</b>: about {tripKm(pickupPin, deliveryPin)} km by road (estimated).
+                    </span>
+                  )}
+                </div>
+              )}
 
               <hr className="border-gray-200" />
 
@@ -471,6 +537,14 @@ export const PickupRequest = (): JSX.Element => {
                       className="mt-1"
                       inputClassName="border border-[#d1d1d1] h-9 text-sm"
                     />
+                    {trip && !tripSamePlace && (
+                      <p className="text-[11px] mt-1 text-gray-500">
+                        Suggested GHC {Math.max(DELIVERY_COST_MIN, trip.price).toFixed(2)} for {trip.distanceKm} km from the pickup point to the delivery point (this station's delivery prices).
+                        {lastSuggested.current != null && form.deliveryCost !== lastSuggested.current && form.deliveryCost !== undefined && (
+                          <button type="button" className="ml-1 text-[#ea690c] underline" onClick={() => updateField("deliveryCost", lastSuggested.current!)}>Use it</button>
+                        )}
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>
