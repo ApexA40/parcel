@@ -413,6 +413,11 @@ export const Signup = (): JSX.Element => {
                                     : <>Create account <ArrowRight className="h-4 w-4" /></>}
                             </button>
 
+                            <p className="mt-4 text-center text-sm text-neutral-500">
+                                {storageOnly
+                                    ? <>Signing up a delivery company?{" "}<Link to="/signup" className="font-semibold text-[#ea690c] hover:underline">Sign up for ParcelFlow</Link></>
+                                    : <>Running a storage facility?{" "}<Link to="/signup?product=storage" className="font-semibold text-[#ea690c] hover:underline">Sign up for Storage Hub</Link></>}
+                            </p>
                             <p className="mt-4 text-center text-sm text-neutral-500 sm:hidden">
                                 Already have an account?{" "}
                                 <Link to="/login" className="font-semibold text-[#ea690c] hover:underline">Log in</Link>
