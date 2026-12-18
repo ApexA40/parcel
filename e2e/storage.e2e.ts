@@ -51,7 +51,13 @@ test("check in, put away and release a student's item", async ({ page }) => {
 
     // Step 2: one item
     await page.locator('input[type="file"]').first().setInputFiles({ name: "bag.png", mimeType: "image/png", buffer: png });
+    await expect(page.getByRole("img", { name: "Photo you just took" })).toBeVisible(); // full-size check before upload
+    await page.getByRole("button", { name: "Use photo" }).click();
+    await expect(page.getByRole("dialog", { name: "Check the photo" })).toBeHidden();
     await expect(page.locator("main img").first()).toBeVisible();
+    await page.getByRole("button", { name: "View whole item" }).click(); // tap to see it large
+    await expect(page.getByRole("dialog", { name: "Photo" }).getByRole("img", { name: "Whole item" })).toBeVisible();
+    await page.getByRole("button", { name: "Close photo" }).click();
     await page.getByLabel("What is it").selectOption({ index: 1 });
     await page.getByLabel("Size").selectOption({ index: 1 });
     await page.getByLabel("Description").fill("Blue trunk with a yellow tag");

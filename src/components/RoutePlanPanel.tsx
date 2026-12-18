@@ -6,6 +6,7 @@ import {
     LatLng, PlanStop, RoutePlan, encodePolyline, estimatePlan, formatMinutes, planRoute, planWithGoogle,
 } from "../utils/routePlan";
 import type { AssignmentRoutePlan } from "../services/frontdeskService";
+import { PICKUP_STOP_PREFIX, needsCollection, parcelOfStop, parcelOrder, pickupStopId, pickupsFirst, pickupsOrdered } from "../utils/riderStops";
 
 export interface PlannableParcel {
     parcelId: string;
@@ -14,6 +15,14 @@ export interface PlannableParcel {
     receiverLocationName?: string | null;
     receiverLatitude?: number | null;
     receiverLongitude?: number | null;
+    /** Pickup requests: the rider collects here first, so it's an extra stop before the delivery. */
+    typeofParcel?: string | null;
+    pickedUp?: boolean | null;
+    pickupLatitude?: number | null;
+    pickupLongitude?: number | null;
+    pickupLocationName?: string | null;
+    pickupAddress?: string | null;
+    pickupContactName?: string | null;
 }
 
 /** Turns a confirmed plan into what the backend stores with the assignment. */
@@ -43,10 +52,16 @@ interface Props {
  * straight-line estimate), shows it on a map and lets the manager reorder before assigning.
  */
 export const RoutePlanPanel = ({ parcels, station, onChange }: Props) => {
+    // A pickup request not yet collected is two stops: the pickup point, then the delivery.
     const stops: PlanStop[] = useMemo(
         () => parcels
             .filter((p) => p.receiverLatitude != null && p.receiverLongitude != null)
-            .map((p) => ({ id: p.parcelId, lat: p.receiverLatitude!, lng: p.receiverLongitude!, label: p.receiverName || p.parcelId })),
+            .flatMap((p) => [
+                ...(needsCollection(p) && p.pickupLatitude != null && p.pickupLongitude != null
+                    ? [{ id: pickupStopId(p.parcelId), lat: p.pickupLatitude, lng: p.pickupLongitude, label: `Collect: ${p.pickupContactName || p.pickupLocationName || p.parcelId}` }]
+                    : []),
+                { id: p.parcelId, lat: p.receiverLatitude!, lng: p.receiverLongitude!, label: p.receiverName || p.parcelId },
+            ]),
         [parcels]
     );
     const unpinned = useMemo(() => parcels.filter((p) => p.receiverLatitude == null || p.receiverLongitude == null), [parcels]);
@@ -76,7 +91,7 @@ export const RoutePlanPanel = ({ parcels, station, onChange }: Props) => {
 
     const report = useCallback((p: RoutePlan | null) => {
         setPlan(p);
-        onChange(p, p ? [...p.order, ...unpinned.map((u) => u.parcelId)] : parcels.map((x) => x.parcelId));
+        onChange(p, p ? [...parcelOrder(p.order), ...unpinned.map((u) => u.parcelId)] : parcels.map((x) => x.parcelId));
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [unpinned, parcels]);
 
@@ -85,7 +100,15 @@ export const RoutePlanPanel = ({ parcels, station, onChange }: Props) => {
         report(null);
         const r = await planRoute(stops, { start, end: start, directionsService: directions.current ?? undefined });
         setNote(r.fallbackReason);
-        report(r.plan);
+        // The optimiser doesn't know a parcel must be collected before it's delivered: fix the order, then re-measure.
+        if (!pickupsOrdered(r.plan.order)) {
+            const ordered = pickupsFirst(r.plan.order).map((id) => stops.find((s) => s.id === id)!);
+            let fixed = estimatePlan(ordered, start, start);
+            if (r.plan.method === "GOOGLE" && directions.current) {
+                try { fixed = { ...(await planWithGoogle(directions.current, ordered, { start, end: start, optimize: false })), edited: false }; } catch { /* keep the estimate */ }
+            }
+            report(fixed);
+        } else report(r.plan);
         setBusy(false);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [stops, station?.lat, station?.lng]);
@@ -124,6 +147,7 @@ export const RoutePlanPanel = ({ parcels, station, onChange }: Props) => {
         const j = index + delta;
         if (j < 0 || j >= order.length) return;
         [order[index], order[j]] = [order[j], order[index]];
+        if (!pickupsOrdered(order)) return; // a parcel can't be delivered before it's collected
         const ordered = order.map((id) => stops.find((s) => s.id === id)!);
         const quick = estimatePlan(ordered, start, start, true);
         report(quick); // show the new order straight away
@@ -156,7 +180,7 @@ export const RoutePlanPanel = ({ parcels, station, onChange }: Props) => {
             bounds.extend(s);
             made.push(new g.maps.Marker({
                 map: map.current, position: s, title: `${i + 1}. ${s.label}`, zIndex: 6,
-                icon: { path: g.maps.SymbolPath.CIRCLE, scale: 11, fillColor: "#ea690c", fillOpacity: 1, strokeColor: "#fff", strokeWeight: 2 },
+                icon: { path: g.maps.SymbolPath.CIRCLE, scale: 11, fillColor: id.startsWith(PICKUP_STOP_PREFIX) ? "#b45309" : "#ea690c", fillOpacity: 1, strokeColor: "#fff", strokeWeight: 2 },
                 label: { text: String(i + 1), color: "#fff", fontSize: "11px", fontWeight: "700" },
             }));
         });
@@ -248,22 +272,27 @@ export const RoutePlanPanel = ({ parcels, station, onChange }: Props) => {
                                 </li>
                             )}
                             {plan.order.map((id, i) => {
-                                const p = byId.get(id);
+                                const p = byId.get(parcelOfStop(id));
                                 const leg = legKm(id);
+                                const isPickup = id.startsWith(PICKUP_STOP_PREFIX);
+                                const swapped = (k: number) => { const o = plan.order.slice(); [o[i], o[k]] = [o[k], o[i]]; return o; };
                                 return (
                                     <li key={id} className="flex items-center gap-2 rounded-md border border-[#ececec] px-2 py-1.5">
                                         <span className="h-5 w-5 shrink-0 rounded-full bg-[#ea690c] text-white text-[10px] font-bold flex items-center justify-center">{i + 1}</span>
                                         <span className="min-w-0 flex-1">
-                                            <span className="block text-sm text-neutral-800 truncate">{p?.receiverName ?? id}</span>
+                                            <span className="block text-sm text-neutral-800 truncate">
+                                                {isPickup && <span className="mr-1 rounded bg-amber-100 px-1 text-[10px] font-semibold text-amber-800">Collect</span>}
+                                                {isPickup ? p?.pickupContactName ?? "Sender" : p?.receiverName ?? id}
+                                            </span>
                                             <span className="block text-[11px] text-[#9a9a9a] truncate">
-                                                {p?.receiverLocationName ?? p?.receiverAddress}{leg ? ` · ${leg.km.toFixed(1)} km` : ""}
+                                                {isPickup ? p?.pickupLocationName ?? p?.pickupAddress : p?.receiverLocationName ?? p?.receiverAddress}{leg ? ` · ${leg.km.toFixed(1)} km` : ""}
                                             </span>
                                         </span>
                                         <span className="flex flex-col">
-                                            <button type="button" onClick={() => move(i, -1)} disabled={i === 0} className="p-0.5 text-gray-500 hover:text-neutral-900 disabled:opacity-20" aria-label={`Move ${p?.receiverName ?? id} earlier`}>
+                                            <button type="button" onClick={() => move(i, -1)} disabled={i === 0 || !pickupsOrdered(swapped(i - 1))} className="p-0.5 text-gray-500 hover:text-neutral-900 disabled:opacity-20" aria-label={`Move ${isPickup ? `collection from ${p?.pickupContactName ?? "sender"}` : p?.receiverName ?? id} earlier`}>
                                                 <ArrowUp className="w-3.5 h-3.5" />
                                             </button>
-                                            <button type="button" onClick={() => move(i, 1)} disabled={i === plan.order.length - 1} className="p-0.5 text-gray-500 hover:text-neutral-900 disabled:opacity-20" aria-label={`Move ${p?.receiverName ?? id} later`}>
+                                            <button type="button" onClick={() => move(i, 1)} disabled={i === plan.order.length - 1 || !pickupsOrdered(swapped(i + 1))} className="p-0.5 text-gray-500 hover:text-neutral-900 disabled:opacity-20" aria-label={`Move ${isPickup ? `collection from ${p?.pickupContactName ?? "sender"}` : p?.receiverName ?? id} later`}>
                                                 <ArrowDown className="w-3.5 h-3.5" />
                                             </button>
                                         </span>

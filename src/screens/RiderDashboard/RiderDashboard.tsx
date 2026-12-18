@@ -26,8 +26,9 @@ import { generateAssignmentsPDF } from "../../utils/pdfGenerator";
 import { useStation } from "../../contexts/StationContext";
 import {
     BottomSheet, CardSkeleton, EmptyState, IconAction, ParcelDetails, StatusPill,
-    destinationLabel, directionsHref, hasPin, parcelTotal, telHref, timeOf,
+    parcelTotal, telHref, timeOf,
 } from "../../components/rider/RiderUI";
+import { needsCollection, nextStop, nextStopId, stopDirectionsHref, stopHasPin } from "../../utils/riderStops";
 
 type UIStatus = "assigned" | "accepted" | "picked-up" | "out-for-delivery" | "delivered" | "delivery-failed";
 
@@ -288,9 +289,12 @@ export const RiderDashboard = (): JSX.Element => {
         });
         // Follow the planned route: planned stops in plan order (older plans first), then the rest as they came.
         const rank = (a: RiderAssignmentResponse) => {
-            const idx = a.routePlan?.stopOrder?.indexOf(a.parcel.parcelId) ?? -1;
+            // A pickup request not yet collected is ranked by its pickup stop, then by its delivery.
+            const order = a.routePlan?.stopOrder ?? [];
+            const id = nextStopId(a.parcel, a.status);
+            const idx = order.indexOf(id) >= 0 ? order.indexOf(id) : order.indexOf(a.parcel.parcelId);
             // Unpinned last, so card numbers match the "Stops 1–4" route parts.
-            return idx >= 0 ? [0, a.routePlan?.plannedAt ?? a.assignedAt ?? 0, idx] : hasPin(a.parcel) ? [1, 0, 0] : [2, 0, 0];
+            return idx >= 0 ? [0, a.routePlan?.plannedAt ?? a.assignedAt ?? 0, idx] : stopHasPin(nextStop(a.parcel, a.status)) ? [1, 0, 0] : [2, 0, 0];
         };
         return open
             .map((a, i) => ({ a, i, r: rank(a) }))
@@ -299,11 +303,12 @@ export const RiderDashboard = (): JSX.Element => {
     }, [assignments]);
 
     // "Start route": remaining pinned stops in planned order, as Google Maps links.
-    const routeStops = useMemo(() => activeAssignments.filter((a) => hasPin(a.parcel)), [activeAssignments]);
+    // Each parcel's next stop: the pickup point until a pickup request is collected, then the recipient.
+    const routeStops = useMemo(() => activeAssignments.filter((a) => stopHasPin(nextStop(a.parcel, a.status))), [activeAssignments]);
     const routeLinks = useMemo(() => {
         const isMobile = typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
         return mapsRouteLinks(
-            routeStops.map((a) => ({ lat: a.parcel.receiverLatitude!, lng: a.parcel.receiverLongitude! })),
+            routeStops.map((a) => { const s = nextStop(a.parcel, a.status); return { lat: s.lat!, lng: s.lng! }; }),
             { mobile: isMobile }
         );
     }, [routeStops]);
@@ -317,7 +322,7 @@ export const RiderDashboard = (): JSX.Element => {
         return Array.from(seen.values());
     }, [activeAssignments]);
     const unpinnedOpen = activeAssignments.length - routeStops.length;
-    const nextStop = routeStops[0];
+    const firstStop = routeStops[0];
     // Android app: phone GPS runs only while the rider has deliveries in hand.
     useEffect(() => { setRiderHasWork(activeAssignments.length > 0); }, [activeAssignments.length]);
 
@@ -416,15 +421,18 @@ export const RiderDashboard = (): JSX.Element => {
      * and taps "Record the delivery", the Confirm delivery sheet opens for that parcel.
      */
     const navigateTo = async (a: RiderAssignmentResponse) => {
-        const p = a.parcel;
-        if (!hasPin(p)) return;
+        const s = nextStop(a.parcel, a.status);
+        if (!stopHasPin(s)) return;
+        const collect = s.kind === "PICKUP";
         const out = await startNavigation({
-            lat: p.receiverLatitude!,
-            lng: p.receiverLongitude!,
-            title: p.receiverName || "Delivery stop",
-            subtitle: destinationLabel(p) || "",
+            lat: s.lat,
+            lng: s.lng,
+            title: collect ? `Collect from ${s.person || "the sender"}` : s.person || "Delivery stop",
+            subtitle: s.place || "",
         });
-        if (out.mode === "in-app" && out.status === "arrived") startDelivered(a);
+        if (out.mode === "in-app" && out.status === "arrived") {
+            if (collect) openDetails(a); else startDelivered(a);
+        }
         else if (out.mode !== "in-app" && out.reason && out.reason !== "not_configured") {
             showToast("In-app navigation isn't available right now, so Google Maps was opened.", "info");
         }
@@ -432,6 +440,21 @@ export const RiderDashboard = (): JSX.Element => {
     const startFailed = (a: RiderAssignmentResponse) => {
         setShowDetailsModal(false);
         handleAssignmentStatusUpdate(a.assignmentId, "delivery-failed", a.parcel.parcelId);
+    };
+    /** Pickup request: the rider has the parcel from the pickup point; next stop is the recipient. */
+    const markCollected = async (a: RiderAssignmentResponse) => {
+        if (!window.confirm(`Collected ${a.parcel.parcelDescription || "the parcel"} from ${a.parcel.pickupContactName || "the sender"}?`)) return;
+        setUpdatingAssignment(a.assignmentId);
+        const r = await riderService.updateAssignmentStatus(a.assignmentId, "PICKED_UP", undefined, undefined, undefined, a.parcel.parcelId);
+        setUpdatingAssignment(null);
+        if (!r.success) { showToast(r.message || "Couldn't save that. Try again.", "error"); return; }
+        showToast(`Collected. Now deliver to ${a.parcel.receiverName || "the recipient"}.`, "success");
+        setShowDetailsModal(false);
+        // Show it as collected straight away, even before the server's list catches up.
+        setAssignments((list) => list.map((x) => (x.assignmentId === a.assignmentId && x.parcel.parcelId === a.parcel.parcelId
+            ? { ...x, status: "PICKED_UP", parcel: { ...x.parcel, pickedUp: true }, parcels: x.parcels?.map((q) => (q.parcelId === a.parcel.parcelId ? { ...q, pickedUp: true } : q)) }
+            : x)));
+        await fetchAssignments(pagination.page, pagination.size);
     };
 
     const busy = !!selectedAssignment && updatingAssignment === selectedAssignment.assignmentId;
@@ -512,15 +535,17 @@ export const RiderDashboard = (): JSX.Element => {
                             </p>
                         </div>
                     </div>
-                    {nextStop && (
+                    {firstStop && (
                         <button
                             type="button"
-                            onClick={() => void navigateTo(nextStop)}
+                            onClick={() => void navigateTo(firstStop)}
                             className="mt-2.5 w-full min-h-11 rounded-xl bg-[#ea690c] px-3 py-2 text-white text-sm font-semibold flex items-center justify-center gap-2 active:scale-[0.98]"
                         >
                             <Navigation className="w-4 h-4 shrink-0" />
                             <span className="truncate">
-                                Navigate to next stop{nextStop.parcel.receiverName ? ` · ${nextStop.parcel.receiverName}` : ""}
+                                {needsCollection(firstStop.parcel, firstStop.status)
+                                    ? `Navigate to collect${firstStop.parcel.pickupContactName ? ` · ${firstStop.parcel.pickupContactName}` : ""}`
+                                    : `Navigate to next stop${firstStop.parcel.receiverName ? ` · ${firstStop.parcel.receiverName}` : ""}`}
                             </span>
                         </button>
                     )}
@@ -553,6 +578,8 @@ export const RiderDashboard = (): JSX.Element => {
                     <ul className="space-y-2">
                         {activeAssignments.map((a, i) => {
                             const p = a.parcel;
+                            const stop = nextStop(p, a.status);
+                            const collect = stop.kind === "PICKUP";
                             return (
                                 <li key={`${a.assignmentId}-${p.parcelId}`}>
                                     <article
@@ -563,35 +590,48 @@ export const RiderDashboard = (): JSX.Element => {
                                             <span className="h-6 w-6 shrink-0 rounded-full bg-gray-100 text-gray-500 text-xs font-semibold flex items-center justify-center">
                                                 {i + 1}
                                             </span>
-                                            <h3 className="min-w-0 flex-1 font-semibold truncate">{p.receiverName || "Unknown recipient"}</h3>
+                                            {collect && <StatusPill tone="pending">Collect</StatusPill>}
+                                            <h3 className="min-w-0 flex-1 font-semibold truncate">{collect ? stop.person || "Sender" : p.receiverName || "Unknown recipient"}</h3>
                                             {p.pod && <StatusPill tone="neutral">POD</StatusPill>}
                                             {p.fragile && <StatusPill tone="pending">Fragile</StatusPill>}
                                             <span className="shrink-0 font-semibold text-sm">{formatCurrency(parcelTotal(p))}</span>
                                         </div>
                                         <p className="flex items-center gap-1.5 text-sm text-gray-600 mt-1 pl-[34px]">
-                                            <MapPinIcon className={`w-3.5 h-3.5 shrink-0 ${hasPin(p) ? "text-[#ea690c]" : "text-gray-400"}`} />
-                                            <span className="truncate">{destinationLabel(p) || "No address given"}</span>
+                                            <MapPinIcon className={`w-3.5 h-3.5 shrink-0 ${stopHasPin(stop) ? "text-[#ea690c]" : "text-gray-400"}`} />
+                                            <span className="truncate">{collect ? "Collect from " : ""}{stop.place || "No address given"}</span>
                                         </p>
+                                        {collect && (
+                                            <p className="text-xs text-gray-500 mt-0.5 pl-[34px] truncate">Then deliver to {p.receiverName || "the recipient"}{p.receiverLocationName || p.receiverAddress ? ` · ${p.receiverLocationName || p.receiverAddress}` : ""}</p>
+                                        )}
 
                                         <div className="flex items-center gap-2 mt-2.5">
-                                            <IconAction href={telHref(p.recieverPhoneNumber)} label="Call recipient">
+                                            <IconAction href={telHref(stop.phone)} label={collect ? "Call the sender" : "Call recipient"}>
                                                 <Phone className="w-[18px] h-[18px]" />
                                             </IconAction>
                                             <IconAction
-                                                href={directionsHref(p)}
-                                                label={hasPin(p) ? "Directions to the drop-off pin" : "Search the address in Maps"}
-                                                onClick={native && hasPin(p) ? () => void navigateTo(a) : undefined}
+                                                href={stopDirectionsHref(stop)}
+                                                label={stopHasPin(stop) ? (collect ? "Directions to the pickup point" : "Directions to the drop-off pin") : "Search the address in Maps"}
+                                                onClick={native && stopHasPin(stop) ? () => void navigateTo(a) : undefined}
                                             >
                                                 <Navigation className="w-[18px] h-[18px]" />
                                             </IconAction>
                                             <button
                                                 onClick={(e) => { e.stopPropagation(); startFailed(a); }}
                                                 className="h-10 w-10 shrink-0 rounded-xl bg-gray-100 text-gray-700 flex items-center justify-center active:scale-95"
-                                                aria-label="Delivery failed"
-                                                title="Delivery failed"
+                                                aria-label={collect ? "Couldn't collect" : "Delivery failed"}
+                                                title={collect ? "Couldn't collect" : "Delivery failed"}
                                             >
                                                 <XCircleIcon className="w-[18px] h-[18px]" />
                                             </button>
+                                            {collect ? (
+                                                <button
+                                                    onClick={(e) => { e.stopPropagation(); void markCollected(a); }}
+                                                    disabled={updatingAssignment === a.assignmentId}
+                                                    className="h-10 flex-1 rounded-xl bg-[#ea690c] text-white text-sm font-semibold flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-60"
+                                                >
+                                                    <PackageIcon className="w-4 h-4" /> Collected
+                                                </button>
+                                            ) : (
                                             <button
                                                 onClick={(e) => { e.stopPropagation(); startDelivered(a); }}
                                                 disabled={updatingAssignment === a.assignmentId}
@@ -599,6 +639,7 @@ export const RiderDashboard = (): JSX.Element => {
                                             >
                                                 <CheckCircleIcon className="w-4 h-4" /> Delivered
                                             </button>
+                                            )}
                                         </div>
                                     </article>
                                 </li>
@@ -664,9 +705,15 @@ export const RiderDashboard = (): JSX.Element => {
                         <button onClick={() => startFailed(selectedAssignment)} className="h-12 px-5 rounded-2xl bg-gray-100 text-gray-700 font-semibold">
                             Failed
                         </button>
-                        <button onClick={() => startDelivered(selectedAssignment)} className="h-12 flex-1 rounded-2xl bg-[#ea690c] text-white font-semibold">
-                            Mark delivered
-                        </button>
+                        {needsCollection(selectedAssignment.parcel, selectedAssignment.status) ? (
+                            <button onClick={() => void markCollected(selectedAssignment)} disabled={busy} className="h-12 flex-1 rounded-2xl bg-[#ea690c] text-white font-semibold disabled:opacity-60">
+                                Mark collected
+                            </button>
+                        ) : (
+                            <button onClick={() => startDelivered(selectedAssignment)} className="h-12 flex-1 rounded-2xl bg-[#ea690c] text-white font-semibold">
+                                Mark delivered
+                            </button>
+                        )}
                     </div>
                 ) : undefined}
             >

@@ -5,6 +5,7 @@ import { useEffect, type ReactNode } from "react";
 import { MapPinIcon, PackageIcon, Phone, UserIcon, XIcon, Navigation } from "lucide-react";
 import type { RiderAssignmentResponse, RiderParcelResponse } from "../../services/riderService";
 import { formatCurrency, formatDateTime } from "../../utils/dataHelpers";
+import { isPickupRequest, needsCollection, pickupStop, stopDirectionsHref, stopHasPin } from "../../utils/riderStops";
 import { pushBackHandler } from "../../native/appShell";
 
 export const parcelTotal = (p?: RiderParcelResponse | null) =>
@@ -176,6 +177,23 @@ export const ParcelDetails = ({ assignment }: { assignment: RiderAssignmentRespo
                 <span className="text-xs text-gray-400 font-mono ml-auto">{p.parcelId}</span>
             </div>
             <div className="divide-y divide-gray-100">
+                {isPickupRequest(p) && (() => {
+                    const pk = pickupStop(p);
+                    const todo = needsCollection(p, assignment.status);
+                    return (
+                        <Row icon={<PackageIcon className="w-4 h-4" />} label={todo ? "Collect from (first stop)" : "Collected from"}>
+                            {pk.person || "Sender"}
+                            {pk.phone && <a href={telHref(pk.phone)} className="block font-semibold underline decoration-gray-300 underline-offset-2 mt-0.5">{pk.phone}</a>}
+                            {pk.place && <span className="block text-gray-500 font-normal">{pk.place}{pk.address && pk.address !== pk.place ? ` · ${pk.address}` : ""}</span>}
+                            {pk.instructions && <span className="block text-gray-500 font-normal">Note: {pk.instructions}</span>}
+                            {todo && stopDirectionsHref(pk) && (
+                                <a href={stopDirectionsHref(pk)} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-gray-700 font-semibold underline decoration-gray-300 underline-offset-2 mt-0.5">
+                                    <Navigation className="w-3.5 h-3.5" /> {stopHasPin(pk) ? "Directions to the pickup point" : "Search the pickup address in Maps"}
+                                </a>
+                            )}
+                        </Row>
+                    );
+                })()}
                 <Row icon={<UserIcon className="w-4 h-4" />} label="Recipient">
                     {p.receiverName || "N/A"}
                     {p.recieverPhoneNumber && (
