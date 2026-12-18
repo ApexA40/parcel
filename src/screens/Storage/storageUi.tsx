@@ -4,13 +4,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { QRCodeSVG } from "qrcode.react";
-import { Camera, ChevronLeft, ChevronRight, ImageOff, Keyboard, Loader2, Printer, ScanLine, X } from "lucide-react";
+import { Camera, ChevronLeft, ChevronRight, Flashlight, ImageOff, Keyboard, Loader2, Printer, ScanLine, X } from "lucide-react";
 import storageService, { STORAGE_BASE, type Item } from "../../services/storageService";
 import {
     BOOKING_STATUS_LABEL, DUE_LABEL, INCIDENT_LABEL, INCIDENT_STATUS_LABEL, ITEM_STATUS_LABEL, dueStateOf, qrLink,
     type BookingStatus, type DueState, type IncidentCategory, type IncidentStatus, type ItemStatus, type PhotoKind, type PhotoRef, type StoragePolicy,
 } from "../../utils/storageRules";
 import { Btn, Modal, Pill, type Tone } from "../Fleet/fleetUi";
+import { hasTorch, openBackCamera, setTorch } from "../../utils/camera";
 
 export const ITEM_TONE: Record<ItemStatus, Tone> = {
     EXPECTED: "gray", RECEIVED: "blue", IN_STORAGE: "green", MOVEMENT_PENDING: "blue", READY_FOR_COLLECTION: "orange",
@@ -268,43 +269,52 @@ export const StoragePhotoInput = ({ photos, onChange, kinds = ["OVERALL", "DETAI
 
 // ── Scanner: camera (BarcodeDetector, or jsQR where the browser lacks it), a USB/Bluetooth scanner, or typing ──
 type Detector = { detect: (src: CanvasImageSource) => Promise<{ rawValue: string }[]> };
-const makeDetector = async (): Promise<(v: HTMLVideoElement, c: HTMLCanvasElement) => Promise<string | null>> => {
+type Frame = HTMLVideoElement | ImageBitmap;
+const frameSize = (f: Frame) => (f instanceof HTMLVideoElement ? [f.videoWidth, f.videoHeight] : [f.width, f.height]);
+/** Reads a QR (or Code 128) code from a video frame or a photo. */
+const makeDetector = async (): Promise<(f: Frame, c: HTMLCanvasElement) => Promise<string | null>> => {
     const BD = (window as any).BarcodeDetector;
     if (BD) {
         try {
             const formats: string[] = await BD.getSupportedFormats?.() ?? ["qr_code"];
             if (formats.includes("qr_code")) {
                 const d: Detector = new BD({ formats: ["qr_code", "code_128"].filter((f) => formats.includes(f)) });
-                return async (v) => (await d.detect(v))[0]?.rawValue ?? null;
+                return async (f) => (await d.detect(f))[0]?.rawValue ?? null;
             }
         } catch { /* fall back */ }
     }
     const jsQR = (await import("jsqr")).default;
-    return async (v, c) => {
-        const w = v.videoWidth, h = v.videoHeight;
+    return async (f, c) => {
+        const [w, h] = frameSize(f);
         if (!w || !h) return null;
-        const scale = Math.min(1, 640 / Math.max(w, h));
+        // Big enough to keep a small label sharp, small enough to stay quick.
+        const scale = Math.min(1, 1024 / Math.max(w, h));
         c.width = Math.round(w * scale);
         c.height = Math.round(h * scale);
         const ctx = c.getContext("2d", { willReadFrequently: true })!;
-        ctx.drawImage(v, 0, 0, c.width, c.height);
+        ctx.drawImage(f, 0, 0, c.width, c.height);
         const img = ctx.getImageData(0, 0, c.width, c.height);
-        return jsQR(img.data, img.width, img.height, { inversionAttempts: "dontInvert" })?.data ?? null;
+        return jsQR(img.data, img.width, img.height, { inversionAttempts: "attemptBoth" })?.data ?? null;
     };
 };
 
 const CameraScan = ({ onCode, onClose }: { onCode: (code: string) => void; onClose: () => void }) => {
     const video = useRef<HTMLVideoElement>(null);
     const canvas = useRef<HTMLCanvasElement>(null);
+    const photo = useRef<HTMLInputElement>(null);
+    const streamRef = useRef<MediaStream | null>(null);
     const [err, setErr] = useState<string | null>(null);
+    const [photoErr, setPhotoErr] = useState<string | null>(null);
+    const [reading, setReading] = useState(false);
+    const [torch, setTorchOn] = useState<boolean | null>(null); // null = this camera has no light
     useEffect(() => {
-        let stream: MediaStream | null = null;
         let stop = false;
         (async () => {
             try {
-                if (!navigator.mediaDevices?.getUserMedia) throw new Error("This browser can't use the camera. Type the code or use a scanner.");
-                stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
-                if (stop) return;
+                const stream = await openBackCamera();
+                if (stop) { stream.getTracks().forEach((t) => t.stop()); return; }
+                streamRef.current = stream;
+                if (hasTorch(stream)) setTorchOn(false);
                 video.current!.srcObject = stream;
                 await video.current!.play();
                 const detect = await makeDetector();
@@ -312,23 +322,58 @@ const CameraScan = ({ onCode, onClose }: { onCode: (code: string) => void; onClo
                     if (stop) return;
                     const code = video.current && canvas.current ? await detect(video.current, canvas.current).catch(() => null) : null;
                     if (code && !stop) { stop = true; navigator.vibrate?.(60); onCode(code); return; }
-                    setTimeout(loop, 180);
+                    setTimeout(loop, 150);
                 };
                 loop();
             } catch (e: any) {
-                setErr(e?.name === "NotAllowedError" ? "Camera permission was refused. Allow the camera in the browser settings, or type the code." : e?.message || "The camera didn't start.");
+                setErr(e?.name === "NotAllowedError"
+                    ? "Camera permission was refused. Allow the camera for this site in the browser settings, or take a photo of the label instead."
+                    : "The live camera didn't start on this phone. Take a photo of the label instead, or type the code.");
             }
         })();
-        return () => { stop = true; stream?.getTracks().forEach((t) => t.stop()); };
+        return () => { stop = true; streamRef.current?.getTracks().forEach((t) => t.stop()); streamRef.current = null; };
     }, [onCode]);
+
+    /** Reads the code from a still photo taken with the phone's own camera app (which always focuses). */
+    const fromPhoto = async (file?: File | null) => {
+        if (!file) return;
+        setReading(true);
+        setPhotoErr(null);
+        try {
+            const bmp = await createImageBitmap(file, { imageOrientation: "from-image" } as ImageBitmapOptions);
+            const code = await (await makeDetector())(bmp, canvas.current!);
+            if (code) { navigator.vibrate?.(60); onCode(code); return; }
+            setPhotoErr("Couldn't read a code in that photo. Hold the phone closer, keep the label flat and in good light, and try again.");
+        } catch {
+            setPhotoErr("Couldn't open that photo. Try again.");
+        } finally {
+            setReading(false);
+        }
+    };
+
     return (
-        <Modal title="Scan a label" subtitle="Hold the QR code inside the frame" onClose={onClose}>
-            {err ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{err}</p> : (
+        <Modal title="Scan a label" subtitle="Hold the QR code inside the frame, about a hand's length away" onClose={onClose}
+            footer={<div className="flex w-full flex-wrap items-center gap-2">
+                <Btn kind="outline" onClick={() => photo.current?.click()} disabled={reading}>
+                    {reading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />}{reading ? "Reading the photo" : "Take a photo instead"}
+                </Btn>
+                {torch !== null && (
+                    <Btn kind="outline" onClick={async () => { if (await setTorch(streamRef.current, !torch)) setTorchOn(!torch); }} aria-pressed={torch}>
+                        <Flashlight className="h-4 w-4" />{torch ? "Light off" : "Light on"}
+                    </Btn>
+                )}
+                <Btn kind="outline" onClick={onClose} className="ml-auto">Close</Btn>
+            </div>}>
+            {err ? <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{err}</p> : (
                 <div className="relative overflow-hidden rounded-xl bg-black">
-                    <video ref={video} playsInline muted className="aspect-square w-full object-cover" />
+                    <video ref={video} playsInline muted autoPlay className="aspect-square w-full object-cover" />
                     <div className="pointer-events-none absolute inset-10 rounded-2xl border-4 border-white/80" />
                 </div>
             )}
+            {photoErr && <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{photoErr}</p>}
+            <p className="mt-2 text-xs text-[#6b7280]">Blurry or not reading? Tap <b>Take a photo instead</b>: the phone's camera focuses on the label and the code is read from the photo.</p>
+            <input ref={photo} type="file" accept="image/*" capture="environment" className="hidden" aria-label="Take a photo of the label"
+                onChange={(e) => { void fromPhoto(e.target.files?.[0]); e.target.value = ""; }} />
             <canvas ref={canvas} className="hidden" />
         </Modal>
     );
