@@ -2,9 +2,10 @@
  * Building blocks shared by the Storage Hub screens: status pills, private photos, the camera scanner and QR labels.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { QRCodeSVG } from "qrcode.react";
-import { Camera, ImageOff, Keyboard, Loader2, Printer, ScanLine, X } from "lucide-react";
-import storageService, { type Item } from "../../services/storageService";
+import { Camera, ChevronLeft, ChevronRight, ImageOff, Keyboard, Loader2, Printer, ScanLine, X } from "lucide-react";
+import storageService, { STORAGE_BASE, type Item } from "../../services/storageService";
 import {
     BOOKING_STATUS_LABEL, DUE_LABEL, INCIDENT_LABEL, INCIDENT_STATUS_LABEL, ITEM_STATUS_LABEL, dueStateOf, qrLink,
     type BookingStatus, type DueState, type IncidentCategory, type IncidentStatus, type ItemStatus, type PhotoKind, type PhotoRef, type StoragePolicy,
@@ -33,37 +34,129 @@ export const PageHead = ({ title, children }: { title?: ReactNode; children?: Re
 
 // ── Private photos: shown through short-lived links only (SRS 6.2) ──
 const links = new Map<string, { url: string; expiresAt: number }>();
+/** Photos taken on this device: shown from the phone's own copy, so the preview is instant and sharp. */
+const local = new Map<string, string>();
 export const rememberPhoto = (photoId: string, url: string) => links.set(photoId, { url, expiresAt: Date.now() + 4 * 60e3 });
-export const PhotoImg = ({ photoId, className = "h-16 w-16", alt = "" }: { photoId: string; className?: string; alt?: string }) => {
-    const [url, setUrl] = useState<string | null>(() => { const l = links.get(photoId); return l && l.expiresAt > Date.now() ? l.url : null; });
+/** A server link like "/files/…" is on the API host, not this site. */
+const fullUrl = (u: string) => {
+    if (/^(https?:|blob:|data:)/i.test(u)) return u;
+    try { return new URL(u, new URL(STORAGE_BASE, window.location.href)).href; } catch { return u; }
+};
+const cachedUrl = (photoId: string) => {
+    const mine = local.get(photoId);
+    if (mine) return mine;
+    const l = links.get(photoId);
+    return l && l.expiresAt > Date.now() ? l.url : null;
+};
+
+/** Loads a photo's link and retries once with a fresh link if the image won't load (an expired link, say). */
+const usePhotoUrl = (photoId: string) => {
+    const [url, setUrl] = useState<string | null>(() => cachedUrl(photoId));
     const [failed, setFailed] = useState(false);
+    const [tries, setTries] = useState(0);
     useEffect(() => {
-        if (url) return;
+        setFailed(false);
+        const c = cachedUrl(photoId);
+        if (c) { setUrl(c); return; }
+        setUrl(null);
         let live = true;
         storageService.photoLink(photoId).then((r) => {
             if (!live) return;
-            if (r.success) { links.set(photoId, { url: r.data.url, expiresAt: r.data.expiresAt - 30e3 }); setUrl(r.data.url); } else setFailed(true);
+            if (r.success && r.data?.url) {
+                const u = fullUrl(r.data.url);
+                links.set(photoId, { url: u, expiresAt: (r.data.expiresAt || Date.now() + 4 * 60e3) - 30e3 });
+                setUrl(u);
+            } else setFailed(true);
         });
         return () => { live = false; };
-    }, [photoId, url]);
+    }, [photoId, tries]);
+    const broken = () => {
+        if (local.has(photoId) && url === local.get(photoId)) { local.delete(photoId); setTries((t) => t + 1); return; }
+        links.delete(photoId);
+        if (tries < 1) setTries((t) => t + 1); else setFailed(true);
+    };
+    return { url, failed, broken };
+};
+
+const PhotoPic = ({ photoId, className, alt }: { photoId: string; className: string; alt: string }) => {
+    const { url, failed, broken } = usePhotoUrl(photoId);
     if (failed) return <div className={`flex items-center justify-center rounded-lg border bg-gray-50 text-gray-400 ${className}`} title="Photo unavailable"><ImageOff className="h-4 w-4" /></div>;
     if (!url) return <div className={`animate-pulse rounded-lg bg-gray-100 ${className}`} />;
-    return <a href={url} target="_blank" rel="noreferrer"><img src={url} alt={alt} className={`rounded-lg border object-cover ${className}`} /></a>;
+    return <img src={url} alt={alt} onError={broken} className={`rounded-lg border bg-gray-50 object-cover ${className}`} />;
 };
-export const PhotoStrip = ({ photos, size = "h-16 w-16" }: { photos: PhotoRef[]; size?: string }) =>
-    photos.length ? <div className="flex flex-wrap gap-2">{photos.map((p) => <PhotoImg key={p.photoId} photoId={p.photoId} className={size} alt={p.kind.toLowerCase()} />)}</div> : <span className="text-xs text-[#6b7280]">No photos</span>;
 
-/** Phone photos are large; shrink to 1600 px JPEG before upload. Falls back to the original. */
+/** Full-screen photo viewer: tap a thumbnail to see it properly. Arrows or swipe for the next photo. */
+export const PhotoViewer = ({ photos, start = 0, onClose }: { photos: PhotoRef[]; start?: number; onClose: () => void }) => {
+    const [i, setI] = useState(Math.min(start, photos.length - 1));
+    const touch = useRef<number | null>(null);
+    const p = photos[i];
+    const { url, failed, broken } = usePhotoUrl(p.photoId);
+    const step = (d: number) => setI((x) => (x + d + photos.length) % photos.length);
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); if (e.key === "ArrowRight") step(1); if (e.key === "ArrowLeft") step(-1); };
+        window.addEventListener("keydown", onKey);
+        const prev = document.body.style.overflow;
+        document.body.style.overflow = "hidden";
+        return () => { window.removeEventListener("keydown", onKey); document.body.style.overflow = prev; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [onClose, photos.length]);
+    return createPortal(
+        <div role="dialog" aria-modal="true" aria-label="Photo" className="fixed inset-0 z-[100] flex flex-col bg-black text-white" onClick={onClose}
+            onTouchStart={(e) => { touch.current = e.touches[0].clientX; }}
+            onTouchEnd={(e) => { const s = touch.current; touch.current = null; if (s != null && photos.length > 1 && Math.abs(e.changedTouches[0].clientX - s) > 50) step(e.changedTouches[0].clientX < s ? 1 : -1); }}>
+            <div className="flex items-center gap-3 px-4 py-3 text-sm" onClick={(e) => e.stopPropagation()}>
+                <span className="font-medium">{KIND_LABEL[p.kind] ?? "Photo"}</span>
+                {photos.length > 1 && <span className="text-white/60">{i + 1} of {photos.length}</span>}
+                {p.takenByName && <span className="hidden truncate text-white/60 sm:inline">by {p.takenByName}</span>}
+                <button type="button" aria-label="Close photo" onClick={onClose} className="ml-auto rounded-full bg-white/10 p-2 hover:bg-white/20"><X className="h-5 w-5" /></button>
+            </div>
+            <div className="relative flex min-h-0 flex-1 items-center justify-center px-2 pb-4">
+                {failed ? <p className="flex items-center gap-2 text-white/70"><ImageOff className="h-5 w-5" /> This photo couldn't be loaded.</p>
+                    : !url ? <Loader2 className="h-8 w-8 animate-spin text-white/70" />
+                    : <img src={url} alt={KIND_LABEL[p.kind] ?? "Photo"} onError={broken} onClick={(e) => e.stopPropagation()} className="max-h-full max-w-full rounded object-contain" />}
+                {photos.length > 1 && <>
+                    <button type="button" aria-label="Previous photo" onClick={(e) => { e.stopPropagation(); step(-1); }} className="absolute left-2 rounded-full bg-white/10 p-2 hover:bg-white/20"><ChevronLeft className="h-6 w-6" /></button>
+                    <button type="button" aria-label="Next photo" onClick={(e) => { e.stopPropagation(); step(1); }} className="absolute right-2 rounded-full bg-white/10 p-2 hover:bg-white/20"><ChevronRight className="h-6 w-6" /></button>
+                </>}
+            </div>
+        </div>,
+        document.body,
+    );
+};
+
+export const PhotoImg = ({ photoId, className = "h-16 w-16", alt = "", onOpen }: { photoId: string; className?: string; alt?: string; onOpen?: () => void }) => {
+    const [open, setOpen] = useState(false);
+    return (
+        <>
+            <button type="button" aria-label={`View ${alt || "photo"}`} onClick={() => (onOpen ? onOpen() : setOpen(true))} className="block shrink-0 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ea690c]">
+                <PhotoPic photoId={photoId} className={className} alt={alt} />
+            </button>
+            {open && !onOpen && <PhotoViewer photos={[{ photoId, kind: "OTHER", takenAt: 0 } as PhotoRef]} onClose={() => setOpen(false)} />}
+        </>
+    );
+};
+export const PhotoStrip = ({ photos, size = "h-16 w-16" }: { photos: PhotoRef[]; size?: string }) => {
+    const [open, setOpen] = useState<number | null>(null);
+    if (!photos.length) return <span className="text-xs text-[#6b7280]">No photos</span>;
+    return (
+        <div className="flex flex-wrap gap-2">
+            {photos.map((p, n) => <PhotoImg key={p.photoId} photoId={p.photoId} className={size} alt={KIND_LABEL[p.kind]?.toLowerCase() ?? "photo"} onOpen={() => setOpen(n)} />)}
+            {open != null && <PhotoViewer photos={photos} start={open} onClose={() => setOpen(null)} />}
+        </div>
+    );
+};
+
+/** Phone photos are large; shrink to 2048 px JPEG before upload. Falls back to the original. */
 const shrink = async (f: File): Promise<File> => {
     try {
-        if (!/^image\/(jpeg|png|webp)/.test(f.type) || f.size < 600 * 1024 || typeof createImageBitmap === "undefined") return f;
-        const bmp = await createImageBitmap(f);
-        const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+        if (!/^image\/(jpeg|png|webp)/.test(f.type) || f.size < 900 * 1024 || typeof createImageBitmap === "undefined") return f;
+        const bmp = await createImageBitmap(f, { imageOrientation: "from-image" });
+        const scale = Math.min(1, 2048 / Math.max(bmp.width, bmp.height));
         const c = document.createElement("canvas");
         c.width = Math.round(bmp.width * scale);
         c.height = Math.round(bmp.height * scale);
         c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height);
-        const blob: Blob | null = await new Promise((res) => c.toBlob(res, "image/jpeg", 0.82));
+        const blob: Blob | null = await new Promise((res) => c.toBlob(res, "image/jpeg", 0.88));
         return blob && blob.size < f.size ? new File([blob], f.name.replace(/\.\w+$/, ".jpg"), { type: "image/jpeg" }) : f;
     } catch {
         return f;
@@ -71,46 +164,69 @@ const shrink = async (f: File): Promise<File> => {
 };
 
 const KIND_LABEL: Record<PhotoKind, string> = { OVERALL: "Whole item", DETAIL: "Close-up", SEAL: "Seal / tag", DAMAGE: "Damage", LABEL: "Label", EVIDENCE: "Evidence", OTHER: "Other" };
-/** Takes photos with the phone camera and uploads them privately. */
+/**
+ * Takes photos with the phone camera. Each photo is shown full size first, so staff can check it's clear and
+ * retake it if not, before it is uploaded privately.
+ */
 export const StoragePhotoInput = ({ photos, onChange, kinds = ["OVERALL", "DETAIL", "SEAL", "DAMAGE"], max = 6, error }: {
     photos: PhotoRef[]; onChange: (p: PhotoRef[]) => void; kinds?: PhotoKind[]; max?: number; error?: string;
 }) => {
     const [kind, setKind] = useState<PhotoKind>(photos.some((p) => p.kind === "OVERALL") ? kinds.find((k) => k !== "OVERALL") ?? kinds[0] : kinds[0]);
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState<string | null>(null);
-    const pick = async (files: FileList | null) => {
-        if (!files?.length) return;
+    const [check, setCheck] = useState<{ file: File; url: string } | null>(null);
+    const [open, setOpen] = useState<number | null>(null);
+    const camera = useRef<HTMLInputElement>(null);
+    const gallery = useRef<HTMLInputElement>(null);
+
+    const pick = (files: FileList | null) => {
+        const f = files?.[0];
+        if (!f) return;
+        if (!f.type.startsWith("image/") && !/\.(jpe?g|png|webp|heic|heif)$/i.test(f.name)) { setErr("That isn't a photo. Take or choose a picture."); return; }
+        setErr(null);
+        if (check) URL.revokeObjectURL(check.url);
+        setCheck({ file: f, url: URL.createObjectURL(f) });
+    };
+    const discard = () => { if (check) URL.revokeObjectURL(check.url); setCheck(null); };
+    const retake = () => { discard(); camera.current?.click(); };
+    const use = async () => {
+        if (!check) return;
         setBusy(true);
         setErr(null);
-        const added: PhotoRef[] = [];
-        for (const raw of Array.from(files).slice(0, max - photos.length)) {
-            const f = await shrink(raw);
-            if (f.size > 8 * 1024 * 1024) { setErr("Photos must be under 8 MB."); continue; }
-            const r = await storageService.uploadPhoto(f, kind);
-            if (r.success) { rememberPhoto(r.data.photoId, r.data.url); added.push({ photoId: r.data.photoId, kind: r.data.kind, takenAt: r.data.takenAt, takenByName: r.data.takenByName }); }
-            else setErr(r.message);
-        }
+        const f = await shrink(check.file);
+        if (f.size > 8 * 1024 * 1024) { setBusy(false); setErr("This photo is too large (over 8 MB). Retake it, or choose a smaller one."); return; }
+        const r = await storageService.uploadPhoto(f, kind);
         setBusy(false);
-        const next = [...photos, ...added];
+        if (!r.success) { setErr(r.message); return; }
+        local.set(r.data.photoId, check.url);
+        if (r.data.url) rememberPhoto(r.data.photoId, fullUrl(r.data.url));
+        setCheck(null);
+        const next = [...photos, { photoId: r.data.photoId, kind: r.data.kind ?? kind, takenAt: r.data.takenAt, takenByName: r.data.takenByName }];
         onChange(next);
-        if (kind === "OVERALL" && next.some((p) => p.kind === "OVERALL")) setKind(kinds.find((k) => k !== "OVERALL") ?? kind);
+        if (kind === "OVERALL") setKind(kinds.find((k) => k !== "OVERALL") ?? kind);
     };
+    useEffect(() => () => { if (check) URL.revokeObjectURL(check.url); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
     return (
         <div className="mt-1 space-y-2">
             <div className="flex flex-wrap gap-2">
-                {photos.map((p) => (
+                {photos.map((p, n) => (
                     <div key={p.photoId} className="relative">
-                        <PhotoImg photoId={p.photoId} className="h-20 w-20" />
-                        <span className="absolute bottom-0.5 left-0.5 rounded bg-black/60 px-1 text-[10px] text-white">{KIND_LABEL[p.kind]}</span>
-                        <button type="button" aria-label="Remove photo" onClick={() => onChange(photos.filter((x) => x.photoId !== p.photoId))} className="absolute right-0.5 top-0.5 rounded-full bg-black/60 p-0.5 text-white"><X className="h-3 w-3" /></button>
+                        <PhotoImg photoId={p.photoId} className="h-24 w-24" alt={KIND_LABEL[p.kind].toLowerCase()} onOpen={() => setOpen(n)} />
+                        <span className="pointer-events-none absolute bottom-0.5 left-0.5 rounded bg-black/60 px-1 text-[10px] text-white">{KIND_LABEL[p.kind]}</span>
+                        <button type="button" aria-label="Remove photo" onClick={() => onChange(photos.filter((x) => x.photoId !== p.photoId))} className="absolute right-0.5 top-0.5 rounded-full bg-black/60 p-1 text-white"><X className="h-3.5 w-3.5" /></button>
                     </div>
                 ))}
                 {photos.length < max && (
-                    <label className={`flex h-20 w-24 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed px-2 text-center text-[11px] hover:bg-gray-50 ${error ? "border-red-400 text-red-600" : "border-[#d1d1d1] text-[#6b7280]"}`}>
-                        {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Camera className="h-5 w-5" />}
-                        {busy ? "Uploading" : `Take ${KIND_LABEL[kind].toLowerCase()} photo`}
-                        <input type="file" accept="image/*" capture="environment" className="hidden" disabled={busy} aria-label={`Take ${KIND_LABEL[kind].toLowerCase()} photo`} onChange={(e) => { pick(e.target.files); e.target.value = ""; }} />
-                    </label>
+                    <div className="flex flex-col gap-1">
+                        <label className={`flex h-24 w-28 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed px-2 text-center text-[11px] hover:bg-gray-50 ${error ? "border-red-400 text-red-600" : "border-[#d1d1d1] text-[#6b7280]"}`}>
+                            <Camera className="h-5 w-5" />
+                            {`Take ${KIND_LABEL[kind].toLowerCase()} photo`}
+                            <input ref={camera} type="file" accept="image/*" capture="environment" className="hidden" disabled={busy} aria-label={`Take ${KIND_LABEL[kind].toLowerCase()} photo`} onChange={(e) => { pick(e.target.files); e.target.value = ""; }} />
+                        </label>
+                        <button type="button" onClick={() => gallery.current?.click()} disabled={busy} className="text-[11px] text-[#ea690c] underline-offset-2 hover:underline">Choose from gallery</button>
+                        <input ref={gallery} type="file" accept="image/*" className="hidden" tabIndex={-1} aria-hidden="true" onChange={(e) => { pick(e.target.files); e.target.value = ""; }} />
+                    </div>
                 )}
             </div>
             {kinds.length > 1 && (
@@ -121,7 +237,31 @@ export const StoragePhotoInput = ({ photos, onChange, kinds = ["OVERALL", "DETAI
                     ))}
                 </div>
             )}
-            {(err || error) && <p className="text-xs text-red-600">{err || error}</p>}
+            {(err || error) && !check && <p className="text-xs text-red-600">{err || error}</p>}
+            {open != null && <PhotoViewer photos={photos} start={open} onClose={() => setOpen(null)} />}
+            {check && createPortal(
+                <div role="dialog" aria-modal="true" aria-label="Check the photo" className="fixed inset-0 z-[100] flex flex-col bg-black text-white">
+                    <div className="flex items-center gap-3 px-4 py-3">
+                        <div className="min-w-0 flex-1">
+                            <p className="text-sm font-medium">Check the photo · {KIND_LABEL[kind]}</p>
+                            <p className="text-xs text-white/60">Is the item clear and in focus? Retake it if not.</p>
+                        </div>
+                        <button type="button" aria-label="Cancel" onClick={discard} disabled={busy} className="rounded-full bg-white/10 p-2 hover:bg-white/20"><X className="h-5 w-5" /></button>
+                    </div>
+                    <div className="flex min-h-0 flex-1 items-center justify-center px-2">
+                        <img src={check.url} alt="Photo you just took" className="max-h-full max-w-full rounded object-contain"
+                            onError={() => setErr("This phone can't show a preview of that photo. You can still use it, or retake it.")} />
+                    </div>
+                    {err && <p className="px-4 pt-2 text-center text-sm text-red-300">{err}</p>}
+                    <div className="flex gap-3 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
+                        <button type="button" onClick={retake} disabled={busy} className="flex-1 rounded-xl bg-white/10 py-3 text-sm font-medium hover:bg-white/20 disabled:opacity-50">Retake</button>
+                        <button type="button" onClick={use} disabled={busy} className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#ea690c] py-3 text-sm font-medium disabled:opacity-60">
+                            {busy && <Loader2 className="h-4 w-4 animate-spin" />}{busy ? "Saving photo" : "Use photo"}
+                        </button>
+                    </div>
+                </div>,
+                document.body,
+            )}
         </div>
     );
 };
