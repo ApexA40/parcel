@@ -68,7 +68,18 @@ export interface ParcelReturn {
     closedAt?: number | null;
     collectedByName?: string | null;
     cancelReason?: string | null;
+    /** Every step so far, oldest first, with who recorded it. */
+    history: ReturnEvent[];
 }
+
+export interface ReturnEvent {
+    at: number;
+    action: "START" | ReturnAction;
+    byName?: string | null;
+}
+export const RETURN_EVENT_LABEL: Record<ReturnEvent["action"], string> = {
+    START: "Return started", SEND: "Left the station", ARRIVE: "Arrived at the sender's station", HAND_OVER: "Handed to the sender", CANCEL: "Return cancelled",
+};
 
 /** The short version the server puts on the parcel itself. Null when there is no return, or it was cancelled. */
 export interface ReturnToSender {
@@ -172,4 +183,15 @@ export interface ReturnCandidate {
     why: "NOT_DELIVERED" | "REFUSED";
     detail?: string | null;
     since?: number | null;
+    /** Booked for home delivery: "Deliver again" puts it back in Package Assignments. Otherwise it waits on the shelf. */
+    homeDelivery?: boolean | null;
 }
+
+/** Finds a parcel by ID, name, or phone however the number was typed (0244…, +233 244…). */
+export const matchesReturnSearch = (query: string, fields: (string | null | undefined)[]): boolean => {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    if (fields.some((f) => f?.toLowerCase().includes(q))) return true;
+    const digits = /^[\d+\s-]+$/.test(q) ? q.replace(/\D/g, "").replace(/^(233|0)/, "") : "";
+    return digits.length >= 3 && fields.some((f) => f?.replace(/\D/g, "").includes(digits));
+};

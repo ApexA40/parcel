@@ -38,14 +38,16 @@ export const registerReturns = (on: On, ctx: Ctx) => {
         if (p) Object.assign(p, { returnToSender: r.status === "CANCELLED" ? null : { returnId: r.id, status: r.status }, updatedAt: Date.now() });
         return r;
     };
+    const log = (r: ParcelReturn, action: ReturnAction, at = Date.now()) => { r.history.push({ at, action, byName: "Akosua Boateng" }); return r; };
     let n = 0;
     const create = (p: any, over: Partial<ParcelReturn>): ParcelReturn => {
         const r: ParcelReturn = {
             id: `RT${1001 + n++}`, parcelId: p.parcelId, status: "WAITING_TO_LEAVE", route: "STATION", reason: "Recipient can't be reached",
             fromOfficeId: p.officeId, fromOfficeName: office(p.officeId)?.name ?? "",
             senderName: p.senderName, senderPhoneNumber: p.senderPhoneNumber, receiverName: p.receiverName, parcelDescription: p.parcelDescription,
-            startedAt: Date.now(), startedByName: "Akosua Boateng", ...over,
+            startedAt: Date.now(), startedByName: "Akosua Boateng", history: [], ...over,
         };
+        r.history = [{ at: r.startedAt, action: "START", byName: r.startedByName }];
         returns.unshift(r);
         return sync(r);
     };
@@ -54,11 +56,13 @@ export const registerReturns = (on: On, ctx: Ctx) => {
     const home = office(ctx.homeOfficeId)!;
     ctx.parcels.filter((p) => p.officeId !== ctx.homeOfficeId && !startBlocker(p)).slice(0, 2).forEach((p, i) => {
         const startedAt = Date.now() - (30 - i * 4) * HOUR;
-        create(p, {
+        const r = create(p, {
             status: i === 0 ? "ON_THE_WAY" : "READY_FOR_SENDER", reason: i === 0 ? "Recipient refused the parcel" : "Recipient never collected it",
             toOfficeId: home.id, toOfficeName: home.name, driverName: "Kwesi Appiah", driverPhoneNumber: "+233244000111", vehicleNumber: "GT 4821-22",
             startedAt, sentAt: startedAt + 2 * HOUR, arrivedAt: i === 0 ? null : startedAt + 9 * HOUR,
         });
+        log(r, "SEND", r.sentAt!);
+        if (r.arrivedAt) log(r, "ARRIVE", r.arrivedAt);
     });
 
     /** Finds the return and checks this station may take the step now. */
@@ -75,9 +79,20 @@ export const registerReturns = (on: On, ctx: Ctx) => {
                 parcelId: p.parcelId, senderName: p.senderName, senderPhoneNumber: p.senderPhoneNumber, receiverName: p.receiverName, recieverPhoneNumber: p.recieverPhoneNumber,
                 parcelDescription: p.parcelDescription, shelfName: p.shelfName,
                 why: p.refusedReason ? "REFUSED" as const : "NOT_DELIVERED" as const,
-                detail: p.refusedReason ?? ctx.failReason(p.parcelId) ?? null, since: p.updatedAt,
+                detail: p.refusedReason ?? ctx.failReason(p.parcelId) ?? null, since: p.updatedAt, homeDelivery: !!p.homeDelivery,
             }))
             .sort((a, b) => (a.since ?? 0) - (b.since ?? 0)));
+
+    on("post", /^\/api-frontdesk\/returns\/candidates\/([^/]+)\/deliver-again$/, ({ match }) => {
+        const p = parcelOf(match[1]);
+        if (!p || p.officeId !== ctx.homeOfficeId) return fail(404, "No parcel with that ID at this station.");
+        const blocked = startBlocker(p);
+        if (blocked) fail(409, blocked);
+        if (!p.returned && !p.refusedReason) fail(409, "This parcel is already waiting to go out.");
+        // Only the parcel's own flag is cleared. The rider's failed assignment stays, so their record doesn't change.
+        Object.assign(p, { returned: false, refusedReason: null, updatedAt: Date.now() });
+        return { message: "Ready to go out again" };
+    });
 
     on("get", /^\/api-frontdesk\/returns$/, () => returns.filter((r) => r.fromOfficeId === ctx.homeOfficeId || r.toOfficeId === ctx.homeOfficeId));
 
@@ -104,22 +119,22 @@ export const registerReturns = (on: On, ctx: Ctx) => {
         const problems = sendProblems(body ?? {}, validatePhoneNumber);
         if (Object.keys(problems).length) fail(400, "Check the highlighted fields", problems);
         const { driverName, driverPhoneNumber, vehicleNumber } = body;
-        return sync(Object.assign(r, { driverName, driverPhoneNumber, vehicleNumber, status: "ON_THE_WAY", sentAt: Date.now() }));
+        return sync(log(Object.assign(r, { driverName, driverPhoneNumber, vehicleNumber, status: "ON_THE_WAY", sentAt: Date.now() }), "SEND"));
     });
 
     on("post", /^\/api-frontdesk\/returns\/([^/]+)\/arrive$/, ({ match }) =>
-        sync(Object.assign(step(match[1], "ARRIVE"), { status: "READY_FOR_SENDER", arrivedAt: Date.now() })));
+        sync(log(Object.assign(step(match[1], "ARRIVE"), { status: "READY_FOR_SENDER", arrivedAt: Date.now() }), "ARRIVE")));
 
     on("post", /^\/api-frontdesk\/returns\/([^/]+)\/hand-over$/, ({ match, body }) => {
         const r = step(match[1], "HAND_OVER");
         if (!body?.collectedByName?.trim()) fail(400, "Check the highlighted fields", { collectedByName: "Enter who took the parcel" });
         if (!validatePhoneNumber(body.collectedByPhone ?? "")) fail(400, "Check the highlighted fields", { collectedByPhone: "Enter a valid phone number" });
-        return sync(Object.assign(r, { status: "HANDED_OVER", closedAt: Date.now(), collectedByName: body.collectedByName.trim() }));
+        return sync(log(Object.assign(r, { status: "HANDED_OVER", closedAt: Date.now(), collectedByName: body.collectedByName.trim() }), "HAND_OVER"));
     });
 
     on("post", /^\/api-frontdesk\/returns\/([^/]+)\/cancel$/, ({ match, body }) => {
         const r = step(match[1], "CANCEL");
         if (!body?.reason?.trim()) fail(400, "Check the highlighted fields", { reason: "Say why it's no longer going back" });
-        return sync(Object.assign(r, { status: "CANCELLED", closedAt: Date.now(), cancelReason: body.reason.trim() }));
+        return sync(log(Object.assign(r, { status: "CANCELLED", closedAt: Date.now(), cancelReason: body.reason.trim() }), "CANCEL"));
     });
 };

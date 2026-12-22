@@ -15,7 +15,7 @@ import { useLocation as useLocations } from "../../contexts/LocationContext";
 import { returnsService } from "../../services/returnsService";
 import { formatPhoneNumber, normalizePhoneNumber, validatePhoneNumber } from "../../utils/dataHelpers";
 import {
-    RETURNS_LIVE, RETURN_REASONS, RETURN_ROUTES, RETURN_STATUS_LABEL, isOpenReturn, returnActions, sendProblems, startProblems,
+    RETURNS_LIVE, RETURN_EVENT_LABEL, RETURN_REASONS, RETURN_ROUTES, RETURN_STATUS_LABEL, isOpenReturn, matchesReturnSearch, returnActions, sendProblems, startProblems,
     type ParcelReturn, type ReturnAction, type ReturnCandidate, type ReturnRoute, type ReturnStatus,
 } from "../../utils/returnRules";
 import { Btn, Card, Empty, ErrorNote, Field, Input, Loading, Modal, Pill, Select, Table, TextArea, dayTime, useLoad, useSubmit, type Tone } from "../Fleet/fleetUi";
@@ -41,6 +41,8 @@ const ReturnsPage = () => {
     const [tab, setTab] = useState<Tab>("decide");
     const [starting, setStarting] = useState<StartParcel | null>(null);
     const [acting, setActing] = useState<{ action: ReturnAction; item: ParcelReturn } | null>(null);
+    const [viewing, setViewing] = useState<ParcelReturn | null>(null);
+    const [search, setSearch] = useState("");
     const { busy, run } = useSubmit();
     const { invalidateCache } = useFrontdeskParcel();
 
@@ -63,6 +65,14 @@ const ReturnsPage = () => {
         if (await run(() => returnsService.arrive(item.id), showToast, `${item.parcelId} is ready for the sender`)) finished("open");
     };
 
+    const deliverAgain = async (c: ReturnCandidate) => {
+        const next = c.homeDelivery ? "is back in Package Assignments" : "stays here for the recipient";
+        if (await run(() => returnsService.deliverAgain(c.parcelId), showToast, `${c.parcelId} ${next}`)) finished("decide");
+    };
+
+    const deciding = (candidates.data ?? []).filter((c) => matchesReturnSearch(search, [c.parcelId, c.senderName, c.senderPhoneNumber, c.receiverName, c.recieverPhoneNumber]));
+    const rows = (tab === "open" ? open : closed).filter((r) => matchesReturnSearch(search, [r.parcelId, r.senderName, r.senderPhoneNumber, r.receiverName, r.driverName]));
+    const nothingFound = search.trim() ? "Nothing matches your search." : null;
     const shown = tab === "decide" ? candidates : returns;
     const tabs: [Tab, string, number | undefined][] = [["decide", "To decide", candidates.data?.length], ["open", "Going back", returns.data ? open.length : undefined], ["closed", "Finished", returns.data ? closed.length : undefined]];
 
@@ -80,20 +90,26 @@ const ReturnsPage = () => {
                         {text}{count !== undefined ? ` (${count})` : ""}
                     </button>
                 ))}
+                <div className="w-full sm:ml-auto sm:w-72"><Input aria-label="Search returns" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Parcel ID, name or phone" /></div>
             </div>
 
             {shown.error ? <ErrorNote message={shown.error} onRetry={shown.reload} /> : shown.loading && !shown.data ? <Loading /> : tab === "decide" ? (
                 <Card title="Not delivered or refused">
-                    <p className="px-4 pt-3 text-xs text-[#6b7280]">These parcels are at your station. If the recipient still wants one, leave it here and it can go out again. For any other parcel, use Actions, then Return to Sender, in Parcel Search.</p>
-                    {!candidates.data?.length ? <Empty>No parcels are waiting for a decision.</Empty> : (
+                    <p className="px-4 pt-3 text-xs text-[#6b7280]">These parcels are at your station. Choose Deliver again if the recipient still wants it. To return a parcel that isn't listed, use Actions, then Return to Sender, in Parcel Search.</p>
+                    {!deciding.length ? <Empty>{nothingFound ?? "No parcels are waiting for a decision."}</Empty> : (
                         <Table head={["Parcel", "What happened", "Recipient", "Sender", ""]}>
-                            {candidates.data.map((c) => (
+                            {deciding.map((c) => (
                                 <tr key={c.parcelId}>
                                     <td className="px-3 py-2"><span className="font-mono text-xs font-semibold">{c.parcelId}</span><div className="text-xs text-[#6b7280]">{c.parcelDescription}{c.shelfName ? ` · shelf ${c.shelfName}` : ""}</div></td>
                                     <td className="px-3 py-2"><Pill tone={c.why === "REFUSED" ? "red" : "amber"}>{c.why === "REFUSED" ? "Refused" : "Not delivered"}</Pill>{c.detail && <div className="mt-0.5 text-xs text-[#6b7280]">{c.detail}</div>}</td>
                                     <td className="px-3 py-2">{c.receiverName}<div><PhoneLink phone={c.recieverPhoneNumber} /></div></td>
                                     <td className="px-3 py-2">{c.senderName || "Not recorded"}<div><PhoneLink phone={c.senderPhoneNumber} /></div></td>
-                                    <td className="px-3 py-2 text-right"><Btn small onClick={() => setStarting(c)}>Return to sender</Btn></td>
+                                    <td className="whitespace-nowrap px-3 py-2 text-right">
+                                        <div className="flex justify-end gap-2">
+                                            <Btn small kind="outline" disabled={busy} onClick={() => deliverAgain(c)}>{c.homeDelivery ? "Deliver again" : "Keep for recipient"}</Btn>
+                                            <Btn small disabled={busy} onClick={() => setStarting(c)}>Return to sender</Btn>
+                                        </div>
+                                    </td>
                                 </tr>
                             ))}
                         </Table>
@@ -101,9 +117,9 @@ const ReturnsPage = () => {
                 </Card>
             ) : (
                 <Card title={tab === "open" ? "Going back to the sender" : "Finished returns"}>
-                    {!(tab === "open" ? open : closed).length ? <Empty>{tab === "open" ? "No parcels are going back right now." : "No finished returns yet."}</Empty> : (
+                    {!rows.length ? <Empty>{nothingFound ?? (tab === "open" ? "No parcels are going back right now." : "No finished returns yet.")}</Empty> : (
                         <Table head={["Parcel", "Sender", "Journey", "Status", ""]}>
-                            {(tab === "open" ? open : closed).map((r) => (
+                            {rows.map((r) => (
                                 <tr key={r.id}>
                                     <td className="px-3 py-2"><span className="font-mono text-xs font-semibold">{r.parcelId}</span><div className="text-xs text-[#6b7280]">{r.reason}{r.note ? `: ${r.note}` : ""}</div></td>
                                     <td className="px-3 py-2">{r.senderName}<div><PhoneLink phone={r.senderPhoneNumber} /></div></td>
@@ -117,6 +133,7 @@ const ReturnsPage = () => {
                                     </td>
                                     <td className="whitespace-nowrap px-3 py-2 text-right">
                                         <div className="flex justify-end gap-2">
+                                            <Btn small kind="outline" onClick={() => setViewing(r)}>History</Btn>
                                             {returnActions(r, userOfficeId).map((a) => <Btn key={a} small kind={a === "CANCEL" ? "ghost" : "primary"} disabled={busy} onClick={() => act(a, r)}>{ACTION_LABEL[a]}</Btn>)}
                                         </div>
                                     </td>
@@ -128,6 +145,18 @@ const ReturnsPage = () => {
             )}
 
             {starting && <StartDialog key={starting.parcelId} parcel={starting} officeId={userOfficeId} onClose={() => setStarting(null)} onDone={() => finished("open")} />}
+            {viewing && (
+                <Modal title={`${viewing.parcelId}: history`} subtitle={`${viewing.reason}${viewing.note ? `: ${viewing.note}` : ""}`} onClose={() => setViewing(null)} footer={<Btn kind="outline" onClick={() => setViewing(null)}>Close</Btn>}>
+                    <ol className="space-y-3">
+                        {viewing.history.map((h) => (
+                            <li key={`${h.action}-${h.at}`} className="border-l-2 border-orange-200 pl-3 text-sm">
+                                <span className="font-medium">{RETURN_EVENT_LABEL[h.action]}</span>
+                                <span className="block text-xs text-[#6b7280]">{dayTime(h.at)}{h.byName ? ` · ${h.byName}` : ""}</span>
+                            </li>
+                        ))}
+                    </ol>
+                </Modal>
+            )}
             {acting?.action === "SEND" && <SendDialog item={acting.item} onClose={() => setActing(null)} onDone={() => finished("open")} />}
             {acting?.action === "HAND_OVER" && <HandOverDialog item={acting.item} onClose={() => setActing(null)} onDone={() => finished("closed")} />}
             {acting?.action === "CANCEL" && <CancelDialog item={acting.item} onClose={() => setActing(null)} onDone={() => finished("decide")} />}

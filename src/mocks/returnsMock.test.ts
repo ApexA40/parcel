@@ -77,4 +77,21 @@ describe("returns sample backend", () => {
         expect(e.status).toBe(400);
         expect(Object.keys(e.data).sort()).toEqual(["reason", "senderPhoneNumber"]);
     });
+
+    it("deliver again: a failed delivery goes back to Package Assignments, and the rider's record stays", async () => {
+        const c = (await api.get("/returns/candidates")).data.find((x: any) => x.homeDelivery);
+        const before = (await api.get("/parcel-assignment", { params: { parcelId: c.parcelId } })).data.content;
+        await api.post(`/returns/candidates/${c.parcelId}/deliver-again`, {});
+        expect((await api.get("/returns/candidates")).data.some((x: any) => x.parcelId === c.parcelId)).toBe(false);
+        expect((await api.get("/parcels/home-delivery", { params: { size: 200 } })).data.content.some((p: any) => p.parcelId === c.parcelId)).toBe(true);
+        expect((await api.get("/parcel-assignment", { params: { parcelId: c.parcelId } })).data.content.map((a: any) => a.status)).toEqual(before.map((a: any) => a.status));
+        expect((await err(api.post(`/returns/candidates/${c.parcelId}/deliver-again`, {}))).status).toBe(409);
+    });
+
+    it("records every step with who did it", async () => {
+        const r = (await api.post("/returns", form(free().parcelId, { route: "DRIVER", toOfficeId: undefined }))).data;
+        const sent = (await api.post(`/returns/${r.id}/send`, driver)).data;
+        expect(sent.history.map((h: any) => h.action)).toEqual(["START", "SEND"]);
+        expect(sent.history.every((h: any) => h.byName && h.at)).toBe(true);
+    });
 });

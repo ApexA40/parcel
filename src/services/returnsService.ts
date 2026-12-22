@@ -40,6 +40,8 @@ const at = (id: string, step: string) => `/${encodeURIComponent(id)}/${step}`;
 export const returnsService = {
     /** Parcels at this station that may have to go back. */
     candidates: () => call<ReturnCandidate[]>("get", "/candidates"),
+    /** The recipient still wants it: clears the failed delivery or refusal, so it can go out again. */
+    deliverAgain: (parcelId: string) => call<{ message: string }>("post", `/candidates/${encodeURIComponent(parcelId)}/deliver-again`, {}),
     /** Returns leaving from or coming to this station, newest first. */
     list: () => call<ParcelReturn[]>("get", ""),
     start: (input: StartReturnInput) => call<ParcelReturn>("post", "", input),

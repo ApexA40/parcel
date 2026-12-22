@@ -77,3 +77,20 @@ test("a manager finds Returns in the Delivery Hub, where they start", async ({ p
     await expect(page).toHaveURL(/\/delivery\/returns$/);
     await expect(page.getByRole("button", { name: "Start return" })).toBeVisible();
 });
+
+test("deliver again puts a failed delivery back in Package Assignments", async ({ page }) => {
+    await login(page, "manager");
+    await page.getByRole("link", { name: "Returns" }).click();
+    const row = page.getByRole("row").filter({ has: page.getByRole("button", { name: "Deliver again" }) }).first();
+    const id = (await row.locator("span.font-mono").textContent())!;
+    await page.getByLabel("Search returns").fill(id);
+    await expect(page.getByRole("button", { name: "Deliver again" })).toHaveCount(1);
+    await page.getByRole("button", { name: "Deliver again" }).click();
+    await expect(page.getByText(`${id} is back in Package Assignments`)).toBeVisible();
+    await expect(page.getByText("Nothing matches your search.")).toBeVisible();
+
+    await page.getByLabel("Search returns").fill("");
+    await page.getByRole("button", { name: /^Going back/ }).click();
+    await page.getByRole("button", { name: "History" }).first().click();
+    await expect(page.getByText("Return started")).toBeVisible();
+});

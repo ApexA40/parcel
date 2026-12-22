@@ -1,71 +1,88 @@
-# Return to sender: what the app needs from the backend
+# Return parcels: what the app needs from the backend
 
-For the backend developer. The frontend is finished on sample data. The page stays hidden until these endpoints exist; then set `VITE_RETURNS=true` in the build.
+For the backend developer. The frontend for return parcels is finished on sample data: the Returns page in the Parcel Hub and the Delivery Hub, starting a return from Parcel Search, and what the recipient sees. This note lists what the app expects from the server, and where we had to decide something.
 
-## 1. Two kinds of return
+**The spec is the contract.** [RETURNS_BACKEND_SPEC.md](RETURNS_BACKEND_SPEC.md) describes every record, step, endpoint and message. The frontend side of connecting to your server is in [RETURNS_FRONTEND_TICKET.md](RETURNS_FRONTEND_TICKET.md).
+
+---
+
+## 1. The idea in one minute
+
+There are two kinds of return parcel:
 
 | | Back at the station (exists today) | Back to the sender (new) |
 |---|---|---|
-| When | The rider didn't meet the recipient | The parcel isn't going to the recipient any more |
-| Recorded as | `returned: true` after `PUT /api-rider/.../status` with `RETURNED` | A `ParcelReturn` record |
-| What next | Call again, assign again | Travel back, hand to the sender |
+| When | The rider went out but didn't meet the recipient | The parcel isn't going to the recipient any more |
+| Recorded as | `returned: true`, from the rider's `RETURNED` status | A new `ParcelReturn` record |
+| What next | "Deliver again", or send it back to the sender | It travels back and is handed to the sender |
 
-**Nothing changes for the first kind.** Please don't reuse `returned` for the second: rider reports count it as a failed delivery.
+**Please don't reuse `returned` for the second kind.** Rider reports count it as a failed delivery.
 
-## 2. The steps
+## 2. How to see what the app expects
 
-| Route | Steps |
+- **Run it on sample data:** `npm run dev:mock`, then log in with any password:
+
+  | Phone | Role | Where Returns is |
+  |---|---|---|
+  | 0200000002 | Manager | Delivery Hub menu, and Parcel Hub menu |
+  | 0200000003 | Front desk | Parcel Hub menu |
+
+  Nothing leaves the browser in this mode. You are "Accra Central". Two returns are already on their way to you from another station.
+- **Reference backend.** [src/mocks/returnsMock.ts](../src/mocks/returnsMock.ts) runs in the browser and behaves the way the real one must. [src/mocks/returnsMock.test.ts](../src/mocks/returnsMock.test.ts) holds acceptance checks for you.
+- **Field names and types.** These files are the contract:
+  - [src/utils/returnRules.ts](../src/utils/returnRules.ts): every record, and the rules;
+  - [src/services/returnsService.ts](../src/services/returnsService.ts): every request.
+
+  `startBlocker`, `returnActions`, `startProblems` and `sendProblems` are plain TypeScript. Port them as they are, so the server and the app agree.
+
+## 3. What we need, in order
+
+Until stages 1 and 2 are on a server, the page stays hidden there (`VITE_RETURNS` is off).
+
+### Stage 1: the return itself
+
+| Area | Endpoints |
 |---|---|
-| `STATION` | `WAITING_TO_LEAVE` → `ON_THE_WAY` → `READY_FOR_SENDER` → `HANDED_OVER` |
-| `DRIVER` (straight to the sender) | `WAITING_TO_LEAVE` → `ON_THE_WAY` → `HANDED_OVER` |
-| `COLLECT_HERE` (sender comes to this station) | `READY_FOR_SENDER` → `HANDED_OVER` |
+| Deciding | `GET /returns/candidates`, `POST /returns/candidates/{parcelId}/deliver-again` |
+| Returns | `GET /returns`, `POST /returns` |
+| Steps | `POST /returns/{id}/send`, `/arrive`, `/hand-over`, `/cancel` |
 
-A return can be `CANCELLED` only while the parcel is still at the station that started it.
+All under `/api-frontdesk`, with the Bearer token.
 
-- The station that started the return does `send` and `cancel`. On `DRIVER` and `COLLECT_HERE` it also does `hand-over`.
-- On `STATION`, the receiving station does `arrive` and `hand-over`.
+### Stage 2: the rest of the system respects it
 
-`returnActions()` in `src/utils/returnRules.ts` is this table in code. Port it as it is.
-
-## 3. Endpoints
-
-All under `/api-frontdesk/returns`, for `FRONTDESK` and `MANAGER`. The station comes from the login token.
-
-| Endpoint | Does |
+| Area | Change |
 |---|---|
-| `GET /candidates` | Parcels at this station that may have to go back: failed deliveries (`why: NOT_DELIVERED`, `detail` = the rider's reason) and parcels the recipient refused on a contact centre call (`why: REFUSED`). Leave out delivered, assigned and already returning parcels. |
-| `GET /` | Returns that start at or go to this station, newest first. |
-| `POST /` | Starts one. Body: `parcelId, reason, note?, route, toOfficeId?, senderName, senderPhoneNumber`. Also saves the sender's name and phone on the parcel. |
-| `POST /{id}/send` | `driverName, driverPhoneNumber, vehicleNumber` |
-| `POST /{id}/arrive` | No body |
-| `POST /{id}/hand-over` | `collectedByName, collectedByPhone` |
-| `POST /{id}/cancel` | `reason` |
+| Parcel records | `returnToSender` on every parcel response |
+| `POST /assign-parcels`, `POST /parcel/picked-up` | 409 while the parcel is going back |
+| `GET /parcels/home-delivery` | Leaves the parcel out |
+| Customer delivery booking | Refused for the parcel |
 
-Every `POST` returns the `ParcelReturn`. Its fields, and `ReturnCandidate`, are in `src/utils/returnRules.ts`.
+**This is not optional.** Without it, a parcel could be sent back to the sender and out with a rider at the same time.
 
-**Errors:** 400 with `{ message, data: { field: "problem" } }` for a bad form, 404 for an unknown parcel or return, 409 when the step isn't allowed now. The app shows `message` as it is.
+### Stage 3: contact centre
 
-## 4. On the parcel
+- A `REFUSED` call outcome puts the parcel in `GET /returns/candidates`.
+- Starting a return closes the parcel's open calls to the recipient.
 
-Add `returnToSender: { returnId, status }` wherever a parcel is returned, including `GET /api-user/parcel-search`, `GET /api-user/customer-links/{token}` and `/api-tracking`. Use `null` when there is no return or it was cancelled. Keep it after `HANDED_OVER`.
+## 4. What we decided
 
-## 5. Rules the server must enforce
+1. **The sender pays nothing** (decided by the business, 22 December 2026). The company absorbs the trip back, the inbound fee and storage. Record no payment, and keep returns out of the counter cash-up.
+2. **Only the station holding the parcel can record a step.** The sending station can't confirm arrival for the other one.
+3. **A return can be cancelled only before the parcel leaves.**
+4. **A return is never a delivery.** The parcel doesn't become `delivered` or `pickedUp`.
+5. **"Deliver again" clears the parcel's flag, not the rider's record.** The failed assignment stays as it is.
+6. **Any front desk or manager account can start a return.** No approval step.
 
-While `returnToSender` is set:
+## 5. Questions for the business
 
-1. `POST /assign-parcels` and `POST /parcel/picked-up` answer 409.
-2. `GET /parcels/home-delivery` leaves the parcel out.
-3. A customer's delivery booking for it is refused.
-4. The parcel never becomes `delivered`. A return is not a delivery in any report.
+The app works without these answers. Please don't build either one until alof confirms.
 
-When a return starts, close the parcel's open contact centre tasks for the recipient. The sample data doesn't do this.
+1. **Is the driver who first brought the parcel in still paid?** Today a parcel with `returned: true` makes the driver's line `NOT_PAYABLE` (handoff M3). The app leaves Driver Payments as it is.
+2. **Should the sender get a text** when the parcel is ready for them? Suggested wording is in spec section 7.
 
-## 6. Money
+The app also doesn't record what the driver taking the parcel back is paid.
 
-- **The sender pays nothing** (decided 22 Dec 2026). The company absorbs the trip back, the inbound fee and storage. Record no payment, and keep it out of the counter cash-up.
-- **The driver who brought the parcel in** is still owed the inbound fee: the driver fee line becomes `READY` at `HANDED_OVER`, with `readyReason: "RETURNED_TO_SENDER"`. This is our reading of "the company absorbs the inbound fee". It replaces `NOT_PAYABLE` (handoff M3) for these parcels only. **Please confirm with the business before building it.**
-- **Paying the driver who takes the parcel back** isn't recorded by the app yet.
+## 6. How to tell us it's ready
 
-## 7. How to check
-
-`npm run dev:mock`, log in as 0200000003 with any password, open **Returns**. The sample backend is `src/mocks/returnsMock.ts`; `src/mocks/returnsMock.test.ts` holds acceptance checks for you.
+Put stages 1 and 2 on the test server and tell us. We build the test app with `VITE_RETURNS=true` and run the checks in the frontend ticket, part B.

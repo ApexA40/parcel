@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isReturnToSender, returnActions, returnLabel, startBlocker, startProblems, type ReturnRoute, type ReturnStatus } from "./returnRules";
+import { isReturnToSender, matchesReturnSearch, returnActions, returnLabel, startBlocker, startProblems, type ReturnRoute, type ReturnStatus } from "./returnRules";
 import { AUDIENCE_CATEGORIES } from "./smsAudience";
 import { enrichParcel, getAmountToPay, isParcelDeliverable } from "../screens/CustomerParcelHub/trackParcelUtils";
 
@@ -73,5 +73,13 @@ describe("the recipient's side", () => {
         const waiting = AUDIENCE_CATEGORIES.find((c) => c.id === "waiting")!;
         expect(waiting.keep!({ shelfName: "A1" }, { waitingDays: 0 })).toBe(true);
         expect(waiting.keep!(parcel, { waitingDays: 0 })).toBe(false);
+    });
+});
+
+describe("search on the Returns page", () => {
+    const fields = ["PF242775", "Yaw Addo", "+233269460417", null];
+    it("finds by ID, name, or phone in any format", () => {
+        for (const q of ["", "2427", "yaw", "0269460417", "+233 26 946 0417"]) expect(matchesReturnSearch(q, fields)).toBe(true);
+        for (const q of ["Kofi", "0241111111"]) expect(matchesReturnSearch(q, fields)).toBe(false);
     });
 });
