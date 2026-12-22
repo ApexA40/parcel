@@ -41,6 +41,7 @@ const routeTitles: Record<string, { title: string; description: string }> = {
     // Delivery Hub
     "/delivery/assignments": { title: "Package Assignments", description: "Select parcels to assign to riders" },
     "/delivery/rider-selection": { title: "Rider Selection", description: "Select an available rider for delivery" },
+    "/delivery/returns": { title: "Returns", description: "Parcels going back to the sender" },
     "/delivery/active": { title: "Active Deliveries", description: "View and manage ongoing deliveries" },
     "/delivery/rider-map": { title: "Rider Map", description: "Live rider positions and route history" },
     "/delivery/reconciliation": { title: "Reconciliation", description: "Reconcile rider payments and commissions" },

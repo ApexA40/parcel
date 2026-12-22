@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isReturnToSender, returnActions, returnLabel, startBlocker, startProblems, type ReturnRoute, type ReturnStatus } from "./returnRules";
+import { isReturnToSender, isValidFee, matchesReturnSearch, parseFee, readyText, RETURN_REASONS, returnActions, returnLabel, startBlocker, startProblems, type ReturnRoute, type ReturnStatus } from "./returnRules";
 import { AUDIENCE_CATEGORIES } from "./smsAudience";
 import { enrichParcel, getAmountToPay, isParcelDeliverable } from "../screens/CustomerParcelHub/trackParcelUtils";
 
@@ -58,6 +58,13 @@ describe("starting a return", () => {
         expect(startProblems({ ...good, toOfficeId: "" }, "A", phone).toOfficeId).toBeTruthy();
         expect(startProblems({ ...good, toOfficeId: "A" }, "A", phone).toOfficeId).toMatch(/this station/);
     });
+    it("takes a fee of 0 or more, and never reads an empty box as 0", () => {
+        expect(startProblems({ ...good, returnFee: 0 }, "A", phone)).toEqual({});
+        expect(startProblems({ ...good, returnFee: -1 }, "A", phone).returnFee).toBeTruthy();
+        expect(isValidFee(parseFee(""))).toBe(false);
+        expect(isValidFee(parseFee("abc"))).toBe(false);
+        expect(parseFee("12.505")).toBe(12.51);
+    });
 });
 
 describe("the recipient's side", () => {
@@ -74,4 +81,26 @@ describe("the recipient's side", () => {
         expect(waiting.keep!({ shelfName: "A1" }, { waitingDays: 0 })).toBe(true);
         expect(waiting.keep!(parcel, { waitingDays: 0 })).toBe(false);
     });
+});
+
+describe("search on the Returns page", () => {
+    const fields = ["PF242775", "Yaw Addo", "+233269460417", null];
+    it("finds by ID, name, or phone in any format", () => {
+        for (const q of ["", "2427", "yaw", "0269460417", "+233 26 946 0417"]) expect(matchesReturnSearch(q, fields)).toBe(true);
+        for (const q of ["Kofi", "0241111111"]) expect(matchesReturnSearch(q, fields)).toBe(false);
+    });
+});
+
+describe("the text to the sender", () => {
+    const r = { route: "STATION" as const, reason: "Recipient refused the parcel", note: "rude on the phone", parcelId: "PF1", senderName: "Yaw Addo", fromOfficeName: "Accra Central", toOfficeName: "Kumasi", returnFee: 0 };
+    it("says only that the delivery failed, whatever reason staff chose", () => {
+        const text = "Hello Yaw Addo, your parcel PF1 has come back because the delivery failed. Collect it at Kumasi. Nothing to pay.";
+        RETURN_REASONS.filter((x) => x !== "Sender asked for it back").forEach((reason) => expect(readyText({ ...r, reason })).toBe(text));
+        expect(readyText({ ...r, route: "COLLECT_HERE" })).toContain("Collect it at Accra Central");
+    });
+    it("doesn't call it a failed delivery when the sender asked for it back", () => {
+        expect(readyText({ ...r, reason: "Sender asked for it back" })).toContain("has come back as you asked. Collect");
+    });
+    it("names the fee when there is one", () => expect(readyText({ ...r, returnFee: 20 })).toMatch(/Kumasi\. Fee to pay: GHS 20\.00\.$/));
+    it("is not sent when a driver brings the parcel to them", () => expect(readyText({ ...r, route: "DRIVER" })).toBeNull());
 });

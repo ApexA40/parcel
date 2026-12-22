@@ -193,6 +193,7 @@ export const App = (): JSX.Element => {
                               ════════════════════════════════ */}
                               <Route path="/delivery/assignments" element={<ProtectedRoute allowedRoles={["MANAGER"]}><DeliveryLayout><ParcelSelection /></DeliveryLayout></ProtectedRoute>} />
                               <Route path="/delivery/rider-selection" element={<Navigate to="/delivery/assignments" replace />} />
+                              <Route path="/delivery/returns" element={<ProtectedRoute allowedRoles={PARCEL_ROLES}><DeliveryLayout><Returns /></DeliveryLayout></ProtectedRoute>} />
                               <Route path="/delivery/active" element={<ProtectedRoute allowedRoles={["MANAGER"]}><DeliveryLayout><ActiveDeliveries /></DeliveryLayout></ProtectedRoute>} />
                               <Route path="/delivery/reconciliation" element={<ProtectedRoute allowedRoles={["MANAGER"]}><DeliveryLayout><Reconciliation /></DeliveryLayout></ProtectedRoute>} />
                               <Route path="/delivery/reconciliation-confirmation" element={<ProtectedRoute allowedRoles={["MANAGER"]}><DeliveryLayout><ReconciliationConfirmation /></DeliveryLayout></ProtectedRoute>} />

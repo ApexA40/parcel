@@ -79,7 +79,7 @@ export const registerDriverPayments = (on: On, ctx: Ctx) => {
         const p = ctx.findParcel(l.parcelId);
         if (l.payoutId) return { state: "PAID" };
         if (holds.has(l.id)) return { state: "ON_HOLD", holdReason: holds.get(l.id)!.reason };
-        // Returns are free for the sender and the company absorbs the inbound fee, so the driver who brought it is still owed it.
+        // The company absorbs the inbound fee on a return, so the driver who brought the parcel in is still owed it, once.
         if (p?.returnToSender?.status === "HANDED_OVER") return { state: "READY", readyReason: "RETURNED_TO_SENDER", readyAt: p.updatedAt ?? p.createdAt };
         if (p?.returned) return { state: "NOT_PAYABLE" };
         if (p?.pickedUp) return { state: "READY", readyReason: "PICKED_UP", readyAt: p.updatedAt ?? p.createdAt };

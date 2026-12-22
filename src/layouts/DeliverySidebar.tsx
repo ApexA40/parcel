@@ -1,7 +1,8 @@
 import React, { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { X, ClipboardListIcon, TruckIcon, DollarSignIcon, PhoneIcon, HomeIcon, CheckCircleIcon, BarChart2, LogOut, SearchIcon, Package, MapPin, Map as MapIcon, Edit, Building2, Wallet, MessageSquareText, Bike, Users, UserRound, Headphones, Warehouse } from "lucide-react";
+import { X, ClipboardListIcon, TruckIcon, DollarSignIcon, PhoneIcon, HomeIcon, CheckCircleIcon, BarChart2, LogOut, SearchIcon, Package, MapPin, Map as MapIcon, Edit, Building2, Wallet, MessageSquareText, Bike, Users, UserRound, Headphones, Warehouse, Undo2 } from "lucide-react";
 import { canOpen } from "../utils/modules";
+import { RETURNS_LIVE } from "../utils/returnRules";
 import { CompanyName } from "../components/BrandMark";
 import { useStation } from "../contexts/StationContext";
 import { useBranding } from "../contexts/BrandingContext";
@@ -20,6 +21,8 @@ const navItems = [
     // Dispatch & tracking — manager only
     { label: "Package Assignments", path: "/delivery/assignments",  icon: ClipboardListIcon, roles: ["MANAGER"] },
     { label: "Active Deliveries",   path: "/delivery/active",       icon: TruckIcon,         roles: ["MANAGER"] },
+    // Failed deliveries end up here, so managers (who start in this hub) need it next to Active Deliveries.
+    ...(RETURNS_LIVE ? [{ label: "Returns", path: "/delivery/returns", icon: Undo2, roles: ["FRONTDESK", "MANAGER"] }] : []),
     { label: "Rider Map",           path: "/delivery/rider-map",    icon: MapIcon,           roles: ["MANAGER"] },
     { label: "Storage Hub",         path: "/storage/dashboard",     icon: Warehouse,         roles: ["MANAGER"] },
     // Finance & reporting

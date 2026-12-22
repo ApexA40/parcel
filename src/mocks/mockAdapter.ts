@@ -290,6 +290,10 @@ on("get", /^\/api-frontdesk\/counter-collections$/, ({ params }) => {
 registerReturns(on, {
     parcels: PARCELS, offices: OFFICES, homeOfficeId: HOME_OFFICE.id,
     failReason: (id) => ASSIGNMENTS.find((a) => a.returnReason && a.parcels.some((p) => p.parcelId === id))?.returnReason,
+    recordTaking: (r, by, payment) => COUNTER_COLLECTIONS.push({
+        ...payment, parcelId: r.parcelId, receiverName: r.receiverName, collectedByName: by.name, collectedByPhone: by.phone, pickedUpAt: Date.now(),
+        podAmount: 0, podPaidOut: false, recordedByName: "Akosua Boateng",
+    }),
 });
 registerDriverPayments(on, { driverAssignments: DRIVER_ASSIGNMENTS, findParcel, officeId: HOME_OFFICE.id, page });
 // ── Bulk SMS (POST /api-call-center/sms), ADMIN, MANAGER and CALLCENTER only ──
