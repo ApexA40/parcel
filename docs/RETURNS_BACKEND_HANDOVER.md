@@ -33,7 +33,7 @@ There are two kinds of return parcel:
   - [src/utils/returnRules.ts](../src/utils/returnRules.ts): every record, and the rules;
   - [src/services/returnsService.ts](../src/services/returnsService.ts): every request.
 
-  `startBlocker`, `returnActions`, `startProblems`, `sendProblems` and `readyText` are plain TypeScript. Port them as they are, so the server and the app agree.
+  `startBlocker`, `returnActions`, `startProblems`, `sendProblems`, `returnCharges` and `readyText` are plain TypeScript. Port them as they are, so the server and the app agree.
 
 ## 3. What we need, in order
 
@@ -46,6 +46,7 @@ Until stages 1 and 2 are on a server, the page stays hidden there (`VITE_RETURNS
 | Deciding | `GET /returns/candidates`, `POST /returns/candidates/{parcelId}/deliver-again` |
 | Returns | `GET /returns`, `POST /returns` |
 | Steps | `POST /returns/{id}/send`, `/arrive`, `/hand-over`, `/cancel` |
+| Return fee | `GET /returns/settings`, `PUT /returns/settings` (managers only) |
 | Text message | To the sender, when the parcel is ready to collect |
 
 All under `/api-frontdesk`, with the Bearer token.
@@ -69,14 +70,14 @@ All under `/api-frontdesk`, with the Bearer token.
 
 ## 4. What we decided
 
-1. **The sender pays nothing** (decided by the business, 22 December 2026). The company absorbs the trip back, the inbound fee and storage. Record no payment, and keep returns out of the counter cash-up.
+1. **The sender pays only the return fee, and it is 0 by default** (decided by the business, 22 December 2026). A manager can set a fee for their station, or change it for one parcel. The company absorbs the inbound fee and storage. A fee that is paid goes into the counter cash-up; a free return adds nothing there. See spec sections 4 and 9.
 2. **Only the station holding the parcel can record a step.** The sending station can't confirm arrival for the other one.
 3. **A return can be cancelled only before the parcel leaves.**
 4. **A return is never a delivery.** The parcel doesn't become `delivered` or `pickedUp`.
 5. **"Deliver again" clears the parcel's flag, not the rider's record.** The failed assignment stays as it is.
 6. **Any front desk or manager account can start a return.** No approval step.
-7. **The driver who first brought the parcel in is still paid** (decided by the business). This changes one Driver Payments rule: see spec section 7.
-8. **The sender gets a text when the parcel is ready to collect, and it says why it came back** (decided by the business). See spec section 8.
+7. **The driver who first brought the parcel in is paid once, for that first trip** (decided by the business). The return never adds a second payment. It changes one Driver Payments rule: see spec section 7.
+8. **The sender gets a text when the parcel is ready to collect. It says only that the delivery failed** (decided by the business). The reason staff chose stays inside the company. See spec section 8.
 
 ## 5. Not covered
 

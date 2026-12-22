@@ -6,7 +6,8 @@ import axios from "axios";
 import { API_ENDPOINTS } from "../config/api";
 import authService from "./authService";
 import type { Result } from "./fleetService";
-import type { ParcelReturn, ReturnCandidate, SendInput, StartReturnInput } from "../utils/returnRules";
+import type { CounterPayment } from "../utils/counterPickup";
+import type { ParcelReturn, ReturnCandidate, ReturnSettings, SendInput, StartReturnInput } from "../utils/returnRules";
 
 const client = axios.create({ baseURL: `${API_ENDPOINTS.FRONTDESK}/returns`, headers: { "Content-Type": "application/json", "ngrok-skip-browser-warning": "true" }, timeout: 30000 });
 client.interceptors.request.use((config) => {
@@ -16,9 +17,9 @@ client.interceptors.request.use((config) => {
 });
 
 /** Never throws: every failure comes back as a message the screen can show. */
-async function call<T>(method: "get" | "post", path: string, body?: unknown): Promise<Result<T>> {
+async function call<T>(method: "get" | "post" | "put", path: string, body?: unknown): Promise<Result<T>> {
     try {
-        const r = method === "get" ? await client.get(path) : await client.post(path, body);
+        const r = method === "get" ? await client.get(path) : await client[method](path, body);
         const d: any = r.data;
         // Accept both a bare record and the backend's usual { message, data } wrapper.
         return { success: true, data: (d && typeof d === "object" && !Array.isArray(d) && "data" in d && ("message" in d || "success" in d) ? d.data : d) as T };
@@ -47,7 +48,11 @@ export const returnsService = {
     start: (input: StartReturnInput) => call<ParcelReturn>("post", "", input),
     send: (id: string, input: SendInput) => call<ParcelReturn>("post", at(id, "send"), input),
     arrive: (id: string) => call<ParcelReturn>("post", at(id, "arrive"), {}),
-    handOver: (id: string, input: { collectedByName: string; collectedByPhone: string }) =>
+    /** The payment fields are only needed when the return has a fee. */
+    handOver: (id: string, input: { collectedByName: string; collectedByPhone: string } & Partial<CounterPayment>) =>
         call<ParcelReturn>("post", at(id, "hand-over"), input),
     cancel: (id: string, reason: string) => call<ParcelReturn>("post", at(id, "cancel"), { reason }),
+    settings: () => call<ReturnSettings>("get", "/settings"),
+    /** Managers only: the server refuses anyone else. */
+    saveSettings: (returnFee: number) => call<ReturnSettings>("put", "/settings", { returnFee }),
 };

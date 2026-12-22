@@ -15,7 +15,7 @@ export const COUNTER_VARIANCE_REASONS = [
 export type CounterVarianceReason = (typeof COUNTER_VARIANCE_REASONS)[number];
 
 export interface ChargeLine {
-    key: "inbound" | "storage" | "pickup" | "pod";
+    key: "inbound" | "storage" | "pickup" | "pod" | "return";
     label: string;
     amount: number;
 }

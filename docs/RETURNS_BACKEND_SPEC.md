@@ -2,7 +2,7 @@
 
 For the backend developer. This spec covers the server side of the Returns page (`/parcel/returns` and `/delivery/returns`). Start with [RETURNS_BACKEND_HANDOVER.md](RETURNS_BACKEND_HANDOVER.md), which gives the order of work.
 
-**Reference implementation.** `src/mocks/returnsMock.ts`. When this document and that file disagree, tell us, so we can fix the wrong one. Section 9 lists what the sample backend leaves out.
+**Reference implementation.** `src/mocks/returnsMock.ts`. When this document and that file disagree, tell us, so we can fix the wrong one. Section 10 lists what the sample backend leaves out.
 
 ---
 
@@ -10,7 +10,7 @@ For the backend developer. This spec covers the server side of the Returns page 
 
 **Base path.** `/api-frontdesk/returns`, with a Bearer token.
 
-**Who.** `FRONTDESK` and `MANAGER`. The station always comes from the token, never from the request. Anyone else gets 403.
+**Who.** `FRONTDESK` and `MANAGER`. Only `MANAGER` can set a return fee (section 9). The station always comes from the token, never from the request. Anyone else gets 403.
 
 **Responses.** Return the record itself, or the usual `{ success, message, data }` envelope. The app accepts both.
 
@@ -20,6 +20,7 @@ For the backend developer. This spec covers the server side of the Returns page 
 |---|---|---|
 | 400 | A form field is wrong | `{ message, data: { field: "problem" } }`; each problem shows under its field |
 | 404 | The parcel or return doesn't exist, or isn't this station's | `{ message }` |
+| 403 | Someone other than a manager sets a fee | `{ message }` |
 | 409 | The step isn't allowed now | `{ message }` |
 
 **Time.** Timestamps are epoch milliseconds.
@@ -44,6 +45,8 @@ For the backend developer. This spec covers the server side of the Returns page 
 | `startedAt`, `startedByName` | | |
 | `sentAt`, `arrivedAt`, `closedAt` | number or null | `closedAt` is set on hand-over and on cancel |
 | `senderTextedAt` | number or null | When the "ready to collect" text went out (section 8) |
+| `returnFee` | number | What the sender pays at handover, in GHS. Copied from the setting when the return starts. 0 means free |
+| `feePaid` | number or null | What they paid. `null` until handover, or when the fee is 0 |
 | `collectedByName` | string or null | Who took it. Store their phone too |
 | `cancelReason` | string or null | |
 | `history` | list of `{ at, action, byName }` | Oldest first. `action`: `START`, `SEND`, `ARRIVE`, `HAND_OVER`, `CANCEL` |
@@ -111,6 +114,7 @@ Returns that start at, or go to, the caller's station, newest first. Return ever
 | `route` | Required |
 | `toOfficeId` | Required for `STATION`, and not the caller's own station |
 | `senderName`, `senderPhoneNumber` | Required. Save them on the parcel too: staff often correct them here |
+| `returnFee` | Optional, 0 or more. **Managers only**: 403 from anyone else. When it is missing, copy the station's fee |
 
 Starts as `READY_FOR_SENDER` for `COLLECT_HERE`, otherwise `WAITING_TO_LEAVE`.
 
@@ -121,12 +125,18 @@ Starts as `READY_FOR_SENDER` for `COLLECT_HERE`, otherwise `WAITING_TO_LEAVE`.
 No fields.
 
 ### `POST /returns/{id}/hand-over`
-`collectedByName`, `collectedByPhone`, both required. No payment.
+`collectedByName`, `collectedByPhone`, both required. When the return has a fee, also the payment (section 9).
 
 ### `POST /returns/{id}/cancel`
 `reason`, required. Set the parcel's `returnToSender` to `null`. The parcel is then where it was before.
 
 Every `POST` on a return answers with the updated `ParcelReturn`.
+
+### `GET /returns/settings`
+`{ returnFee, updatedAt, updatedByName }` for the caller's station. `returnFee` is 0 until a manager changes it.
+
+### `PUT /returns/settings`
+`{ returnFee }`, a number that is 0 or more, with at most two decimals. **Managers only.** Answers with the updated settings.
 
 ## 5. When a return can't start
 
@@ -157,6 +167,8 @@ Message for 1 and 2: "PF123456 is going back to the sender. Cancel the return fi
 
 ## 7. Paying the driver who brought the parcel in
 
+**The driver is paid once: the original fee for bringing the parcel in the first time.** The return never adds a second fee.
+
 This changes one rule in handoff M3 ("Returned parcels become `NOT_PAYABLE`").
 
 | Parcel | Driver's fee line |
@@ -166,43 +178,62 @@ This changes one rule in handoff M3 ("Returned parcels become `NOT_PAYABLE`").
 | `HANDED_OVER` to the sender | **`READY`**, with `readyReason: "RETURNED_TO_SENDER"` and `readyAt` = `closedAt` |
 
 - This applies also when the parcel had a failed delivery first (`returned: true`).
-- A line that is already `PAID` or `ON_HOLD` stays as it is.
-- The company pays. Nothing is collected from the sender.
+- One parcel has one fee line for this driver. Don't create another when a return starts, arrives or is handed over.
+- A line that is already `PAID` stays `PAID`. The handover must not make it `READY` again.
+- A line that is `ON_HOLD` stays on hold.
+- The company pays this fee. It has nothing to do with the sender's return fee.
 
 ## 8. The text to the sender
 
 Send it once, when a return becomes `READY_FOR_SENDER`: on `arrive`, or at the start for `COLLECT_HERE`. Send none on `DRIVER`, because the parcel is brought to them.
 
-> Hello {senderName}, your parcel {parcelId} has come back because {reason}. Collect it at {station}. Nothing to pay.
+> Hello {senderName}, your parcel {parcelId} has come back because the delivery failed. Collect it at {station}. Nothing to pay.
 
-| `reason` on the return | In the text |
-|---|---|
-| Recipient refused the parcel | the recipient refused it |
-| Recipient can't be reached | we could not reach the recipient |
-| Recipient never collected it | the recipient never collected it |
-| Wrong recipient or address | the recipient's details were wrong |
-| Sender asked for it back | you asked for it back |
-| Other | "...has come back for this reason: {note}." |
+- **With a return fee**, the last sentence is "Fee to pay: GHS 20.00."
+- **When `reason` is "Sender asked for it back"**, write "has come back as you asked", because no delivery failed.
 
 `{station}` is the receiving station, or the starting station for `COLLECT_HERE`. Port `readyText()` in `returnRules.ts`: the app shows staff the same text before they start the return.
 
-- **Never send the note for the other reasons.** The form tells staff it is for staff only.
+- **Never send the reason or the note.** The form tells staff that the sender doesn't see the note.
 - **A failed text must not undo the step.** Set `senderTextedAt` when it goes out, and leave it `null` if it fails. The app then shows "Text not sent: call the sender".
 
-## 9. What the sample backend leaves out
+## 9. The return fee
+
+- **The setting belongs to the station, and is 0 by default.** Each new return copies it. A later change doesn't touch returns that already started.
+- **The starting station's fee applies**, also when the sender collects at another station. The receiving station collects the money.
+- **Take the amount due from the return, never from the request.**
+
+When `returnFee` is above 0, `hand-over` also gets the payment. The fields are the same as for "Mark Picked Up" at the counter:
+
+| Field | Rule |
+|---|---|
+| `amountPaid` | Required, 0 or more |
+| `paymentMethod` | `CASH` or `MOMO`. Required when `amountPaid` is above 0 |
+| `momoReference` | Required for `MOMO` |
+| `varianceReason` | Required when `amountPaid` isn't the fee |
+| `varianceNote` | Required when `varianceReason` is `Other` |
+
+The app also sends `amountDue`, `varianceAmount` and `charges`. Work them out on the server instead of trusting them. Answer 400 with a `message` when a rule is broken.
+
+Then add one row to `GET /counter-collections` for the station that handed the parcel over, so its cash-up expects the money. Use one charge line: `{ key: "return", label: "Return fee", amount }`. Save the row and the handover in one transaction. **A free return adds no row.**
+
+## 10. What the sample backend leaves out
 
 - Closing the contact centre's open calls to the recipient when a return starts.
 - Refusing the customer's delivery booking on the server. The app only hides the button.
 - Really sending the text. It only sets `senderTextedAt`.
+- Adding a return fee to the receiving station's own cash-up. It only has the one station.
 - Row locking, and the 90-day limit on `GET /returns`.
 - It always acts as Accra Central, so you can't play the other station.
 
-## 10. Done when
+## 11. Done when
 
 - [ ] Every check in `src/mocks/returnsMock.test.ts` holds on the server.
 - [ ] Station A sends a parcel, station B confirms arrival and hands it over, and each gets a 409 when it tries the other's step.
 - [ ] A returning parcel can't be assigned or collected, and can again after a cancel.
 - [ ] Rider figures don't change when a parcel goes back to its sender.
-- [ ] After a handover, the driver who brought the parcel in shows it as ready to be paid.
-- [ ] The sender gets one text, with the reason, when the parcel is ready to collect.
+- [ ] After a handover, the driver who brought the parcel in shows it as ready to be paid, once. If they were already paid, nothing changes.
+- [ ] Front desk gets a 403 when it sets a fee. A new fee changes new returns only.
+- [ ] A fee paid at handover shows in that station's cash-up for the day.
+- [ ] The sender gets one text when the parcel is ready to collect. It never holds the reason or the note staff entered.
 - [ ] `returnToSender` is on every response in section 2.3.

@@ -6,11 +6,13 @@
  * 2. Back to the sender: the delivery is over and the parcel travels to the person who sent it. That is a journey
  *    with its own steps, so it has its own record (ParcelReturn) instead of another flag on the parcel.
  *
- * The sender pays nothing (decided 22 Dec 2026): the company absorbs the trip back, the inbound fee and storage.
+ * The sender pays the return fee a manager sets, which is 0 unless they change it. They never pay the inbound fee
+ * or storage: the company absorbs those (decided 22 Dec 2026).
  *
  * The rules live here, away from the screens, so the page, the sample backend and the tests share one copy.
  * Backend contract: docs/RETURNS_BACKEND_HANDOVER.md.
  */
+import type { ChargeLine } from "./counterPickup";
 import { isPickupRequest } from "./riderStops";
 
 /** Off until the server has the endpoints; always on with sample data. */
@@ -42,25 +44,36 @@ export const RETURN_REASONS = [
     "Other",
 ] as const;
 
-/** The same reasons, worded for the sender's text. "Other" uses the staff note instead. */
-const REASON_FOR_SENDER: Record<string, string> = {
-    "Recipient refused the parcel": "the recipient refused it",
-    "Recipient can't be reached": "we could not reach the recipient",
-    "Recipient never collected it": "the recipient never collected it",
-    "Wrong recipient or address": "the recipient's details were wrong",
-    "Sender asked for it back": "you asked for it back",
-};
+/** Amounts as the sender reads them, e.g. "GHS 20.00". */
+const ghs = (n: number) => `GHS ${n.toFixed(2)}`;
+
+export const isValidFee = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
+/** What someone typed as a fee, or NaN. Number("") is 0, so an empty box needs its own check. */
+export const parseFee = (typed: string) => (typed.trim() ? Math.round(Number(typed) * 100) / 100 : NaN);
 
 /**
- * The text the sender gets when the parcel is ready to collect, including why it came back. Null when there is
- * nothing to collect: on the DRIVER route the parcel is brought to them.
+ * The text the sender gets when the parcel is ready to collect. It only says that the delivery failed: the reason
+ * staff chose, and their note, stay inside the company. Null when there is nothing to collect: on the DRIVER route
+ * the parcel is brought to them.
  */
-export const readyText = (r: Pick<ParcelReturn, "route" | "reason" | "note" | "parcelId" | "senderName" | "fromOfficeName" | "toOfficeName">): string | null => {
+export const readyText = (r: Pick<ParcelReturn, "route" | "reason" | "parcelId" | "senderName" | "fromOfficeName" | "toOfficeName" | "returnFee">): string | null => {
     if (r.route === "DRIVER") return null;
     const station = r.route === "STATION" ? r.toOfficeName : r.fromOfficeName;
-    const why = REASON_FOR_SENDER[r.reason] ? `because ${REASON_FOR_SENDER[r.reason]}` : `for this reason: ${(r.note ?? "").trim().replace(/[.\s]+$/, "")}`;
-    return `Hello ${r.senderName.trim()}, your parcel ${r.parcelId} has come back ${why}. Collect it at ${station}. Nothing to pay.`;
+    // A sender who asked for it back knows that no delivery failed.
+    const why = r.reason === "Sender asked for it back" ? "as you asked" : "because the delivery failed";
+    return `Hello ${r.senderName.trim()}, your parcel ${r.parcelId} has come back ${why}. Collect it at ${station}. ${r.returnFee > 0 ? `Fee to pay: ${ghs(r.returnFee)}.` : "Nothing to pay."}`;
 };
+
+/** What the sender owes at handover: the return fee and nothing else. In the shape the counter payment uses. */
+export const returnCharges = (r: Pick<ParcelReturn, "returnFee">): ChargeLine[] =>
+    r.returnFee > 0 ? [{ key: "return", label: "Return fee", amount: r.returnFee }] : [];
+
+/** The station's setting. Each new return copies the fee, so changing it leaves open returns as they were. */
+export interface ReturnSettings {
+    returnFee: number;
+    updatedAt?: number | null;
+    updatedByName?: string | null;
+}
 
 export interface ParcelReturn {
     id: string;
@@ -88,6 +101,10 @@ export interface ParcelReturn {
     closedAt?: number | null;
     /** When the "ready to collect" text went out. Null once ready means it failed, so staff should call. */
     senderTextedAt?: number | null;
+    /** What the sender pays at handover, fixed when the return starts. 0 means nothing. */
+    returnFee: number;
+    /** What they actually paid. Null until handover, or when there was no fee. */
+    feePaid?: number | null;
     collectedByName?: string | null;
     cancelReason?: string | null;
     /** Every step so far, oldest first, with who recorded it. */
@@ -166,9 +183,12 @@ export interface StartReturnInput {
     toOfficeId?: string;
     senderName: string;
     senderPhoneNumber: string;
+    /** Only a manager may send this, to charge a different fee for one parcel. Left out, the station's fee applies. */
+    returnFee?: number;
 }
 
 type Problems = Record<string, string>;
+export const FEE_PROBLEM = "Enter an amount, or 0 for no fee";
 
 /** Field problems, keyed like the request, so the server can answer with the same shape. */
 export const startProblems = (i: StartReturnInput, fromOfficeId: string | null | undefined, validPhone: (s: string) => boolean): Problems => {
@@ -180,6 +200,7 @@ export const startProblems = (i: StartReturnInput, fromOfficeId: string | null |
     if (!RETURN_ROUTES.some((r) => r.value === i.route)) e.route = "Choose how it goes back";
     if (i.route === "STATION" && !i.toOfficeId) e.toOfficeId = "Choose the station";
     if (i.route === "STATION" && i.toOfficeId && i.toOfficeId === fromOfficeId) e.toOfficeId = "That's this station. Choose “Sender collects it here” instead";
+    if (i.returnFee !== undefined && !isValidFee(i.returnFee)) e.returnFee = FEE_PROBLEM;
     return e;
 };
 
