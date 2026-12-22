@@ -1,8 +1,9 @@
 import React, { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { X, InboxIcon, SearchIcon, Layers, Edit, LogOut, CarIcon, ArrowDownToLine, ArrowUpFromLine, Settings, HelpCircle, Building2, Wallet, MessageSquareText, UserRound, Users, Bus } from "lucide-react";
+import { X, InboxIcon, SearchIcon, Layers, Edit, LogOut, CarIcon, ArrowDownToLine, ArrowUpFromLine, Settings, HelpCircle, Building2, Wallet, MessageSquareText, UserRound, Users, Bus, Undo2 } from "lucide-react";
 import { canOpen } from "../utils/modules";
 import { TICKETING_LIVE } from "../utils/ticketingRules";
+import { RETURNS_LIVE } from "../utils/returnRules";
 import { CompanyName } from "../components/BrandMark";
 import { useStation } from "../contexts/StationContext";
 import { API_V2 } from "../config/api";
@@ -18,6 +19,8 @@ const navItems = [
     { label: "Parcel Intake", path: "/parcel/intake", icon: InboxIcon, roles: ["FRONTDESK", "MANAGER"] },
     { label: "Incoming Parcels", path: "/parcel/incoming", icon: ArrowDownToLine, roles: ["FRONTDESK", "MANAGER"] },
     { label: "Outgoing Parcels", path: "/parcel/outgoing", icon: ArrowUpFromLine, roles: ["FRONTDESK", "MANAGER"] },
+    // Parcels going back to the sender. Hidden until the backend has the endpoints.
+    ...(RETURNS_LIVE ? [{ label: "Returns", path: "/parcel/returns", icon: Undo2, roles: ["FRONTDESK", "MANAGER"] }] : []),
     { label: API_V2 ? "Driver Payments" : "Driver Tracker", path: "/parcel/driver-tracker", icon: CarIcon, roles: ["FRONTDESK", "MANAGER"] },
     { label: "Shelf", path: "/parcel/shelf", icon: Layers, roles: ["FRONTDESK", "MANAGER"] },
     // Parcels on bus company trips (Ticketing Hub phase 8). Hidden until the ticketing backend is live.

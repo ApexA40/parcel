@@ -8,6 +8,7 @@ interface ImportMetaEnv {
     readonly VITE_USE_MOCK_API?: string;
     readonly VITE_CONTACT_CENTRE?: string;
     readonly VITE_TICKETING?: string;
+    readonly VITE_RETURNS?: string;
 }
 
 interface ImportMeta {

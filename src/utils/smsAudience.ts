@@ -4,6 +4,7 @@
  * ADMIN → /api-admin/parcels (any station), MANAGER → /api-frontdesk (own station),
  * CALLCENTER → /api-call-center/parcels/*.
  */
+import { isReturnToSender } from "./returnRules";
 import { canonical } from "./smsMath";
 
 export type SmsRole = "ADMIN" | "MANAGER" | "CALLER";
@@ -28,7 +29,7 @@ export interface AudienceCategory {
 }
 
 const DAY = 864e5;
-const done = (p: any) => !!p.delivered || !!p.pickedUp || !!p.returned || !!p.cancelled;
+const done = (p: any) => !!p.delivered || !!p.pickedUp || !!p.returned || !!p.cancelled || isReturnToSender(p);
 const atStation = (p: any) => !done(p) && !p.parcelAssigned && !p.riderInfo && (!!p.hasArrivedAtOffice || !!p.shelfName || !!p.shelfId);
 const search = (params: Record<string, string>) => ({ admin: { api: "admin" as const, path: "/parcels", params }, frontdesk: { api: "frontdesk" as const, path: "/parcels", params } });
 

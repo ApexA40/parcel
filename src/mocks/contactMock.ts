@@ -9,6 +9,7 @@ import {
     type AgentStatus, type Article, type CcSettings, type CcTask, type DispositionCode, type Interaction, type MessageTemplate, type QaReview, type TaskKind,
     type Ticket, type TicketCategory, type TicketPriority, type TicketStatus, type DispositionInput,
 } from "../utils/ccRules";
+import { isReturnToSender, returnLabel } from "../utils/returnRules";
 import type { AgentRow, AttemptResult, Customer360, ParcelSummary, QueueItem } from "../services/contactService";
 import { createTelephony } from "./telephonyMock";
 
@@ -82,6 +83,7 @@ export const registerContact = (on: On, ctx: Ctx) => {
     const parcel = (pid?: string | null) => (pid ? ctx.parcels.find((p) => p.parcelId === pid) : undefined);
     const codOf = (p: any) => (p?.pod && !p?.delivered ? Number(p.itemCost) || null : null);
     const statusOf = (p: any): [string, string] => {
+        if (isReturnToSender(p)) return ["RETURN_TO_SENDER", returnLabel(p)];
         if (p.returned) return ["FAILED", "Delivery failed – back at station"];
         if (p.delivered && p.pickedUp) return ["COLLECTED", "Collected at station"];
         if (p.delivered) return ["DELIVERED", "Delivered"];
@@ -245,6 +247,8 @@ export const registerContact = (on: On, ctx: Ctx) => {
                 break;
             }
             case "REFUSED":
+                // Puts it on the station's Returns page, under "To decide".
+                if (p) p.refusedReason = f.reason;
                 ticket("RETURN", `Customer refused the parcel: ${f.reason}. Start return to sender and contact the sender.`);
                 break;
             case "WRONG_NUMBER":

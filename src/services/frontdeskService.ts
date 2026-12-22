@@ -2,6 +2,7 @@ import axios, { AxiosInstance } from 'axios';
 import authService from './authService';
 import { API_ENDPOINTS, API_V2 } from '../config/api';
 import type { CounterCollection, CounterPayment } from '../utils/counterPickup';
+import type { ReturnToSender } from '../utils/returnRules';
 
 /** A closed counter cash-up (proposed, handoff Part L). */
 export interface CashUpRecord {
@@ -183,6 +184,8 @@ interface ParcelResponse {
     updatedAt?: number | null;
     typeofParcel?: "PARCEL" | "ONLINE" | "PICKUP";
     returnCount?: number;
+    /** Set while the parcel goes back to its sender, and after it got there. */
+    returnToSender?: ReturnToSender | null;
     riderId?: string;
     images?: string[];
     imageUrls?: string[];

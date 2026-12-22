@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
-import { SearchIcon, FilterIcon, Download, X, Edit, Loader, Eye, Home, MoreHorizontal, ChevronDown, PrinterIcon, ChevronLeft, ChevronRight, MapPin } from "lucide-react";
+import { SearchIcon, FilterIcon, Download, X, Edit, Loader, Eye, Home, Undo2, MoreHorizontal, ChevronDown, PrinterIcon, ChevronLeft, ChevronRight, MapPin } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import Barcode from "react-barcode";
 import { Card, CardContent } from "../../components/ui/card";
@@ -10,6 +10,8 @@ import { useStation } from "../../contexts/StationContext";
 import { useShelf } from "../../contexts/ShelfContext";
 import { formatPhoneNumber } from "../../utils/dataHelpers";
 import frontdeskService, { ParcelResponse } from "../../services/frontdeskService";
+import { RETURNS_LIVE, isReturnToSender, returnLabel, startBlocker } from "../../utils/returnRules";
+import { useNavigate } from "react-router-dom";
 import { useToast } from "../../components/ui/toast";
 import authService from "../../services/authService";
 import { useFrontdeskParcel } from "../../contexts/FrontdeskParcelContext";
@@ -81,7 +83,8 @@ export const ParcelSearch = (): JSX.Element => {
 
     // NEW helper: determine human status label including pickup/hasCalled
     const getStatusLabel = (p: ParcelResponse): string => {
-        // Priority: Delivered > Picked Up > POD > Assigned > Called > Registered
+        // Priority: Return to sender > Delivered > Picked Up > POD > Assigned > Called > Registered
+        if (isReturnToSender(p)) return returnLabel(p);
         if (p.delivered) return "Delivered";
         if (p.pickedUp) return "Picked Up";
         if (p.pod) return "POD";
@@ -167,6 +170,8 @@ export const ParcelSearch = (): JSX.Element => {
 
         if (searchParams.status) {
             filtered = filtered.filter((p) => {
+                if (searchParams.status === "returnToSender") return isReturnToSender(p);
+                if (isReturnToSender(p)) return false;
                 if (searchParams.status === "delivered") return p.delivered;
                 if (searchParams.status === "pickedUp") return p.pickedUp && !p.delivered;
                 if (searchParams.status === "pod") return p.pod;
@@ -440,6 +445,7 @@ export const ParcelSearch = (): JSX.Element => {
                                                 <option value="pod">POD</option>
                                                 <option value="pickedUp">Picked Up</option>
                                                 <option value="delivered">Delivered</option>
+                                                {RETURNS_LIVE && <option value="returnToSender">Return to sender</option>}
                                             </select>
                                         </div>
 
@@ -657,7 +663,9 @@ export const ParcelSearch = (): JSX.Element => {
                                                         // Use new helper to determine status
                                                         const statusLabel = getStatusLabel(parcel);
                                                         let statusColor = "bg-gray-100 text-gray-800";
-                                                        if (statusLabel === "Delivered") {
+                                                        if (isReturnToSender(parcel)) {
+                                                            statusColor = "bg-rose-100 text-rose-800";
+                                                        } else if (statusLabel === "Delivered") {
                                                             statusColor = "bg-green-100 text-green-800";
                                                         } else if (statusLabel === "Assigned") {
                                                             statusColor = "bg-blue-100 text-blue-800";
@@ -1091,6 +1099,7 @@ const ParcelDetailModal: React.FC<ParcelDetailModalProps> = ({
     const { showToast } = useToast();
     const { userRole } = useStation();
     const { shelves } = useShelf();
+    const navigate = useNavigate();
     const pin = locationFromParcel(parcel);
     const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
     const [editMode, setEditMode] = useState(false);
@@ -1165,7 +1174,8 @@ const ParcelDetailModal: React.FC<ParcelDetailModalProps> = ({
         return () => window.removeEventListener("keydown", handleKey);
     }, [handleKey]);
 
-    const statusLabel = parcel.delivered ? "Delivered" : parcel.pickedUp ? "Picked Up" : parcel.pod ? "POD" : parcel.parcelAssigned ? "Assigned" : parcel.hasCalled ? "Called" : "Registered";
+    const returning = isReturnToSender(parcel);
+    const statusLabel = returning ? returnLabel(parcel) : parcel.delivered ? "Delivered" : parcel.pickedUp ? "Picked Up" : parcel.pod ? "POD" : parcel.parcelAssigned ? "Assigned" : parcel.hasCalled ? "Called" : "Registered";
 
     return (
         <>
@@ -1458,7 +1468,7 @@ const ParcelDetailModal: React.FC<ParcelDetailModalProps> = ({
                             </>
                         ) : (
                             <>
-                                {!parcel.pickedUp && (
+                                {!parcel.pickedUp && !returning && (
                                     <button onClick={onMarkPickup} className="h-8 px-3 text-xs font-medium bg-[#ea690c] text-white hover:bg-[#d45d0a] transition-colors">
                                         Mark Picked Up
                                     </button>
@@ -1480,17 +1490,22 @@ const ParcelDetailModal: React.FC<ParcelDetailModalProps> = ({
                                             <button onClick={onEditShelf} className="w-full flex items-center gap-2 px-3 py-2 text-xs text-neutral-700 hover:bg-neutral-50 text-left">
                                                 <Edit className="w-3.5 h-3.5 text-neutral-400" /> Update Shelf
                                             </button>
-                                            {!parcel.delivered && !parcel.parcelAssigned && !parcel.homeDelivery && (
+                                            {!returning && !parcel.delivered && !parcel.parcelAssigned && !parcel.homeDelivery && (
                                                 <button onClick={onRequestDelivery} className="w-full flex items-center gap-2 px-3 py-2 text-xs text-neutral-700 hover:bg-neutral-50 text-left">
                                                     <Home className="w-3.5 h-3.5 text-neutral-400" /> Request Home Delivery
                                                 </button>
                                             )}
-                                            {parcel.homeDelivery && !parcel.delivered && (
+                                            {!returning && parcel.homeDelivery && !parcel.delivered && (
                                                 <button onClick={onEditPin} className="w-full flex items-center gap-2 px-3 py-2 text-xs text-neutral-700 hover:bg-neutral-50 text-left">
                                                     <MapPin className="w-3.5 h-3.5 text-neutral-400" /> {pin ? "Change Delivery Pin" : "Set Delivery Pin"}
                                                 </button>
                                             )}
-                                            {parcel.homeDelivery && !parcel.delivered && !parcel.parcelAssigned && (
+                                            {RETURNS_LIVE && canEdit && !startBlocker(parcel) && (
+                                                <button onClick={() => navigate("/parcel/returns", { state: { startParcel: parcel } })} className="w-full flex items-center gap-2 px-3 py-2 text-xs text-neutral-700 hover:bg-neutral-50 text-left">
+                                                    <Undo2 className="w-3.5 h-3.5 text-neutral-400" /> Return to Sender
+                                                </button>
+                                            )}
+                                            {!returning && parcel.homeDelivery && !parcel.delivered && !parcel.parcelAssigned && (
                                                 <button onClick={onCancelDelivery} className="w-full flex items-center gap-2 px-3 py-2 text-xs text-neutral-700 hover:bg-neutral-50 text-left">
                                                     <X className="w-3.5 h-3.5 text-neutral-400" /> Cancel Home Delivery
                                                 </button>
