@@ -4,12 +4,13 @@ import { Button } from "../../components/ui/button";
 import { useStation } from "../../contexts/StationContext";
 import { useLocation as useLocations } from "../../contexts/LocationContext";
 import smsService from "../../services/smsService";
+import { isReturnToSender, returnLabel } from "../../utils/returnRules";
 import { SMS_MAX_NUMBERS } from "../../utils/smsMath";
 import { categoriesFor, phonesFor, receiverPhone, registeredWithin, type SmsRole } from "../../utils/smsAudience";
 
 const RANGES: [number, string][] = [[0, "Any time"], [7, "Last 7 days"], [30, "Last 30 days"], [90, "Last 90 days"]];
 const statusOf = (p: any) =>
-    p.delivered ? "Delivered" : p.pickedUp ? "Collected" : p.parcelAssigned || p.riderInfo ? "With rider" : p.homeDelivery ? "Delivery booked" : p.shelfName || p.hasArrivedAtOffice ? "At station" : "On the way";
+    isReturnToSender(p) ? returnLabel(p) : p.delivered ? "Delivered" : p.pickedUp ? "Collected" : p.parcelAssigned || p.riderInfo ? "With rider" : p.homeDelivery ? "Delivery booked" : p.shelfName || p.hasArrivedAtOffice ? "At station" : "On the way";
 
 /** Pick a parcel category, review the parcels, and add their receivers' numbers to the SMS list. */
 export const ImportFromParcels = ({ onAdd, onClose, alreadyCount }: { onAdd: (numbers: string[]) => void; onClose: () => void; alreadyCount: number }) => {

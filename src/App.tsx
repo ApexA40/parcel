@@ -36,6 +36,7 @@ import { API_V2 } from "./config/api";
 // Every screen except the landing and login pages loads on demand, so the first download stays small.
 const PublicBooking = lazy(() => import("./screens/Book/PublicBooking").then((m) => ({ default: m.PublicBooking })));
 const BusCargo = lazy(() => import("./screens/BusCargo/BusCargo").then((m) => ({ default: m.BusCargo })));
+const Returns = lazy(() => import("./screens/Returns/Returns").then((m) => ({ default: m.Returns })));
 const TicketingHub = lazy(() => import("./screens/Ticketing/TicketingHub").then((m) => ({ default: m.TicketingHub })));
 const CcHub = lazy(() => import("./screens/Contact/CcHub").then((m) => ({ default: m.CcHub })));
 const PeopleHub = lazy(() => import("./screens/People/PeopleHub").then((m) => ({ default: m.PeopleHub })));
@@ -169,6 +170,7 @@ export const App = (): JSX.Element => {
                               <Route path="/parcel/transfer" element={<ProtectedRoute allowedRoles={PARCEL_ROLES}><ParcelLayout><ParcelTransfer /></ParcelLayout></ProtectedRoute>} />
                               <Route path="/parcel/incoming" element={<ProtectedRoute allowedRoles={PARCEL_ROLES}><ParcelLayout><IncomingParcels /></ParcelLayout></ProtectedRoute>} />
                               <Route path="/parcel/outgoing" element={<ProtectedRoute allowedRoles={PARCEL_ROLES}><ParcelLayout><OutgoingParcels /></ParcelLayout></ProtectedRoute>} />
+                              <Route path="/parcel/returns" element={<ProtectedRoute allowedRoles={PARCEL_ROLES}><ParcelLayout><Returns /></ParcelLayout></ProtectedRoute>} />
                               <Route path="/parcel/shelf" element={<ProtectedRoute allowedRoles={["MANAGER"]}><ParcelLayout><ShelfManagement /></ParcelLayout></ProtectedRoute>} />
                               <Route path="/parcel/pickup" element={<ProtectedRoute allowedRoles={PARCEL_ROLES}><ParcelLayout><PickupRequest /></ParcelLayout></ProtectedRoute>} />
                               <Route path="/parcel/driver-tracker" element={<ProtectedRoute allowedRoles={PARCEL_ROLES}><ParcelLayout>{API_V2 ? <DriverPayments /> : <DriverInboundReconciliation />}</ParcelLayout></ProtectedRoute>} />

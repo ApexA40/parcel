@@ -54,7 +54,7 @@ export const ParcelDetailView = ({ parcel, actionSuccess, deliverySuccess, onReq
   const lines = chargeLines(parcel);
   const title = getParcelTitle(parcel);
   const office = parcel.office;
-  const finished = parcel.displayStatus === "delivered" || parcel.displayStatus === "collected";
+  const finished = parcel.displayStatus === "delivered" || parcel.displayStatus === "collected" || parcel.displayStatus === "returning";
   const withRider = parcel.displayStatus === "out_for_delivery";
 
   const stationQuery = office?.latitude != null && office?.longitude != null

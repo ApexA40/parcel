@@ -24,6 +24,7 @@ const routeTitles: Record<string, { title: string; description: string }> = {
     "/parcel/intake": { title: "Parcel Intake", description: "Manage parcel intake, assignments, and payments" },
     "/parcel/edit": { title: "Edit Parcels", description: "Edit parcel information and properties (Manager Only)" },
     "/parcel/transfer": { title: "Parcel Transfer", description: "Transfer parcels between stations" },
+    "/parcel/returns": { title: "Returns", description: "Parcels going back to the sender" },
     "/parcel/incoming": { title: "Incoming Parcels", description: "View and manage incoming parcels" },
     "/parcel/outgoing": { title: "Outgoing Parcels", description: "View and manage outgoing parcels" },
     "/parcel/shelf": { title: "Shelves", description: "Manage parcel shelf locations for this office" },

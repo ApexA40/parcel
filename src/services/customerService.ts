@@ -43,6 +43,8 @@ export interface CustomerParcel {
     hasArrivedAtOffice?: boolean;
     pickedUp?: boolean;
     returnCount?: number;
+    /** Set while the parcel goes back to its sender, and after it got there. */
+    returnToSender?: import('../utils/returnRules').ReturnToSender | null;
     parcelTransfer?: boolean;
     riderInfo?: { riderId?: string; riderName?: string; riderPhoneNumber?: string } | null;
     receiverLatitude?: number | null;

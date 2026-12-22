@@ -18,6 +18,7 @@ import { registerPeople, peopleCheckAssignable } from "./peopleMock";
 import { registerContact } from "./contactMock";
 import { registerStorage } from "./storageMock";
 import { registerTicketing } from "./ticketingMock";
+import { refuseIfReturning, registerReturns } from "./returnsMock";
 import { DEFAULT_PRICE_TABLE, estimateRoadKm, quoteFromTable, type DeliveryPriceTable } from "../utils/deliveryPricing";
 import { analyzeOffTask, checkDeliveries, normalizePoints, summarize, type DeliveryStop } from "../screens/RiderMap/trackUtils";
 
@@ -181,7 +182,7 @@ on("get", /^\/api-user\/shelf\/office\/([^/]+)$/, ({ match }) => SHELVES.filter(
 on("get", /^\/api-frontdesk\/parcels$/, ({ params }) => parcelPage(filterParcels(params, true), params));
 on("get", /^\/api-frontdesk\/parcels-uncalled$/, ({ params }) => parcelPage(homeParcels().filter((p) => !p.hasCalled).sort(byNewest), params));
 on("get", /^\/api-frontdesk\/parcels\/home-delivery$/, ({ params }) =>
-    parcelPage(homeParcels().filter((p) => p.homeDelivery && !p.delivered && !p.parcelAssigned && !p.returned), params));
+    parcelPage(homeParcels().filter((p) => p.homeDelivery && !p.delivered && !p.parcelAssigned && !p.returned && !p.returnToSender), params));
 // Not in the backend spec; kept because frontdeskService.getDeliveredParcels still calls it.
 on("get", /^\/api-frontdesk\/parcels\/delivered$/, ({ params }) => parcelPage(homeParcels().filter((p) => p.delivered).sort(byNewest), params));
 on("get", /^\/api-frontdesk\/parcels\/transfer\/in-transit$/, ({ params }) => parcelPage(INCOMING_TRANSFERS, params));
@@ -268,6 +269,7 @@ const CASH_UPS: Record<string, any> = {};
 
 on("post", /^\/api-frontdesk\/parcel\/picked-up$/, ({ body }) => {
     const p = findParcel(body?.parcelId);
+    if (p) refuseIfReturning([p]);
     if (p) Object.assign(p, { pickedUp: true, delivered: true, updatedAt: Date.now() });
     if (p && body?.amountDue !== undefined) {
         COUNTER_COLLECTIONS.push({
@@ -284,6 +286,10 @@ on("post", /^\/api-frontdesk\/parcel\/picked-up$/, ({ body }) => {
 on("get", /^\/api-frontdesk\/counter-collections$/, ({ params }) => {
     const day = params.get("date") ?? localDay(Date.now());
     return COUNTER_COLLECTIONS.filter((c) => localDay(c.pickedUpAt) === day);
+});
+registerReturns(on, {
+    parcels: PARCELS, offices: OFFICES, homeOfficeId: HOME_OFFICE.id,
+    failReason: (id) => ASSIGNMENTS.find((a) => a.returnReason && a.parcels.some((p) => p.parcelId === id))?.returnReason,
 });
 registerDriverPayments(on, { driverAssignments: DRIVER_ASSIGNMENTS, findParcel, officeId: HOME_OFFICE.id, page });
 // ── Bulk SMS (POST /api-call-center/sms), ADMIN, MANAGER and CALLCENTER only ──
@@ -512,6 +518,7 @@ on("post", /^\/api-frontdesk\/assign-parcels$/, ({ body }) => {
     fleetCheckAssignable(body?.riderId ?? "rider-1");
     const ids: string[] = body?.parcelIds ?? [];
     const parcels = ids.map(findParcel).filter(Boolean) as MockParcel[];
+    refuseIfReturning(parcels);
     parcels.forEach((p) => (p.parcelAssigned = true));
     // Proposed: the confirmed route plan is stored with the assignment (handoff Part F).
     ASSIGNMENTS.unshift({ assignmentId: `asg-${Date.now()}`, riderId: body?.riderId ?? "rider-1", status: "ASSIGNED", assignedAt: Date.now(), payed: false, parcels, routePlan: body?.routePlan });

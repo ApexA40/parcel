@@ -1,8 +1,9 @@
 import type { CustomerParcel } from "../../services/customerService";
+import { isReturnToSender, returnLabel } from "../../utils/returnRules";
 
 export type TrackStep = "search" | "otp" | "list" | "detail";
 
-export type ParcelDisplayStatus = "ready" | "in_progress" | "delivered" | "out_for_delivery" | "collected";
+export type ParcelDisplayStatus = "ready" | "in_progress" | "delivered" | "out_for_delivery" | "collected" | "returning";
 
 export interface GpsCoordinates {
   latitude: number;
@@ -83,7 +84,7 @@ export function chargeLines(p: CustomerParcel): ChargeLine[] {
 }
 
 export function getAmountToPay(p: CustomerParcel): number | null {
-  if (p.delivered || p.pickedUp) return 0;
+  if (p.delivered || p.pickedUp || isReturnToSender(p)) return 0;
   const total = chargeLines(p).reduce((s, l) => s + l.amount, 0);
   if (total > 0) return Math.round(total * 100) / 100;
   if (p.parcelAmount != null && !Number.isNaN(p.parcelAmount) && p.parcelAmount > 0) return p.parcelAmount;
@@ -96,6 +97,7 @@ export const isDeliveryBooked = (p: CustomerParcel) => !!p.deliveryBooked || !!p
 const isWithRider = (p: CustomerParcel) => !p.delivered && !p.pickedUp && (!!p.parcelAssigned || !!p.riderInfo);
 
 function getDisplayStatus(p: CustomerParcel): { status: ParcelDisplayStatus; label: string; hint: string } {
+  if (isReturnToSender(p)) return { status: "returning", label: returnLabel(p), hint: "This parcel is no longer coming to you. Contact the station if you still want it." };
   if (p.delivered) return { status: "delivered", label: "Delivered", hint: "This parcel has been delivered." };
   if (p.pickedUp) return { status: "collected", label: "Collected", hint: "This parcel was collected at the station." };
   if (isWithRider(p)) return { status: "out_for_delivery", label: "Out for delivery", hint: "A rider has your parcel and is bringing it to you." };
@@ -130,7 +132,9 @@ function buildTimeline(p: CustomerParcel): ParcelTimelineEvent[] {
     { id: "registered", label: "Registered by the sender", timestamp: created, completed: created != null },
     { id: "arrived", label: "Arrived at the station", timestamp: null, completed: isAtStation(p) || done || isWithRider(p) },
   ];
-  if (isDeliveryBooked(p) || isWithRider(p) || p.delivered) {
+  if (isReturnToSender(p)) {
+    events.push({ id: "returning", label: "Sent back to the sender", timestamp: null, completed: true });
+  } else if (isDeliveryBooked(p) || isWithRider(p) || p.delivered) {
     events.push({ id: "rider", label: p.riderInfo?.riderName ? `With rider ${p.riderInfo.riderName}` : "With a rider", timestamp: null, completed: isWithRider(p) || !!p.delivered });
     events.push({ id: "delivered", label: "Delivered", timestamp: p.delivered ? p.updatedAt ?? null : null, completed: !!p.delivered });
   } else {
@@ -145,6 +149,7 @@ export const STATUS_STYLES: Record<ParcelDisplayStatus, string> = {
   delivered: "bg-slate-100 text-slate-600 border-slate-200",
   out_for_delivery: "bg-sky-50 text-sky-700 border-sky-200",
   collected: "bg-slate-100 text-slate-600 border-slate-200",
+  returning: "bg-rose-50 text-rose-700 border-rose-200",
 };
 
 export function getParcelTitle(p: Pick<EnrichedParcel, "parcelDescription" | "receiverName" | "parcelId">): string {
@@ -186,6 +191,7 @@ const STATUS_SORT_ORDER: Record<ParcelDisplayStatus, number> = {
   in_progress: 2,
   delivered: 3,
   collected: 3,
+  returning: 3,
 };
 
 export function sortParcelsForReceive(parcels: EnrichedParcel[]): EnrichedParcel[] {
