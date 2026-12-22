@@ -11,7 +11,7 @@ import { useShelf } from "../../contexts/ShelfContext";
 import { formatPhoneNumber } from "../../utils/dataHelpers";
 import frontdeskService, { ParcelResponse } from "../../services/frontdeskService";
 import { RETURNS_LIVE, isReturnToSender, returnLabel, startBlocker } from "../../utils/returnRules";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useToast } from "../../components/ui/toast";
 import authService from "../../services/authService";
 import { useFrontdeskParcel } from "../../contexts/FrontdeskParcelContext";
@@ -1100,6 +1100,8 @@ const ParcelDetailModal: React.FC<ParcelDetailModalProps> = ({
     const { userRole } = useStation();
     const { shelves } = useShelf();
     const navigate = useNavigate();
+    // Parcel Search is in both hubs: open Returns in the one the person is in.
+    const hub = useLocation().pathname.startsWith("/delivery") ? "/delivery" : "/parcel";
     const pin = locationFromParcel(parcel);
     const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
     const [editMode, setEditMode] = useState(false);
@@ -1501,7 +1503,7 @@ const ParcelDetailModal: React.FC<ParcelDetailModalProps> = ({
                                                 </button>
                                             )}
                                             {RETURNS_LIVE && canEdit && !startBlocker(parcel) && (
-                                                <button onClick={() => navigate("/parcel/returns", { state: { startParcel: parcel } })} className="w-full flex items-center gap-2 px-3 py-2 text-xs text-neutral-700 hover:bg-neutral-50 text-left">
+                                                <button onClick={() => navigate(`${hub}/returns`, { state: { startParcel: parcel } })} className="w-full flex items-center gap-2 px-3 py-2 text-xs text-neutral-700 hover:bg-neutral-50 text-left">
                                                     <Undo2 className="w-3.5 h-3.5 text-neutral-400" /> Return to Sender
                                                 </button>
                                             )}

@@ -61,3 +61,19 @@ test("starting from Parcel Search changes the parcel's status there", async ({ p
     await again.getByRole("button", { name: "View" }).click();
     await expect(page.getByRole("button", { name: "Mark Picked Up" })).toHaveCount(0);
 });
+
+test("a manager finds Returns in the Delivery Hub, where they start", async ({ page }) => {
+    await login(page, "manager");
+    await expect(page).toHaveURL(/\/delivery\//);
+    await page.getByRole("link", { name: "Returns" }).click();
+    await expect(page).toHaveURL(/\/delivery\/returns$/);
+    await expect(page.getByRole("button", { name: /^To decide \(\d+\)$/ })).toBeVisible();
+
+    // Starting from Parcel Search stays in the same hub.
+    await page.getByRole("link", { name: "Parcel Search" }).click();
+    await page.getByRole("row").filter({ hasText: "Registered" }).first().getByRole("button", { name: "View" }).click();
+    await page.getByRole("button", { name: "Actions" }).click();
+    await page.getByRole("button", { name: "Return to Sender" }).click();
+    await expect(page).toHaveURL(/\/delivery\/returns$/);
+    await expect(page.getByRole("button", { name: "Start return" })).toBeVisible();
+});
