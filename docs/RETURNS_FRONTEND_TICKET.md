@@ -23,6 +23,8 @@
 - [x] Finished returns, search, and the history of each return
 - [x] Start a return from Parcel Search
 - [x] Parcel Search and the customer page show "Going back to sender"
+- [x] The sender's text, shown to staff before they start a return, and a warning when it wasn't sent
+- [x] Driver Payments shows the original driver as owed once the parcel is back with the sender
 - [x] Returning parcels are left out of recipient text lists
 
 ## Part B: when the backend is on the test server
@@ -35,7 +37,9 @@
 3. Try to assign a returning parcel to a rider, and to mark it picked up. Both must show the server's message.
 4. Check a failed delivery with Deliver again: it shows in Package Assignments, and the rider's failed count doesn't change.
 5. Open a returning parcel as the recipient on `/receive`: no amount to pay and no delivery button.
-6. When all pass, set the flag in the live build.
+6. Use your own phone as the sender's number: one text arrives when the parcel is ready, and it says why it came back.
+7. After the handover, open the original driver in Driver Payments: the parcel is ready to be paid, marked "returned to sender".
+8. When all pass, set the flag in the live build.
 
 ## Done when
 

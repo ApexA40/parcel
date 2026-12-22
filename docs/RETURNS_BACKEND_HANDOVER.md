@@ -33,7 +33,7 @@ There are two kinds of return parcel:
   - [src/utils/returnRules.ts](../src/utils/returnRules.ts): every record, and the rules;
   - [src/services/returnsService.ts](../src/services/returnsService.ts): every request.
 
-  `startBlocker`, `returnActions`, `startProblems` and `sendProblems` are plain TypeScript. Port them as they are, so the server and the app agree.
+  `startBlocker`, `returnActions`, `startProblems`, `sendProblems` and `readyText` are plain TypeScript. Port them as they are, so the server and the app agree.
 
 ## 3. What we need, in order
 
@@ -46,6 +46,7 @@ Until stages 1 and 2 are on a server, the page stays hidden there (`VITE_RETURNS
 | Deciding | `GET /returns/candidates`, `POST /returns/candidates/{parcelId}/deliver-again` |
 | Returns | `GET /returns`, `POST /returns` |
 | Steps | `POST /returns/{id}/send`, `/arrive`, `/hand-over`, `/cancel` |
+| Text message | To the sender, when the parcel is ready to collect |
 
 All under `/api-frontdesk`, with the Bearer token.
 
@@ -57,6 +58,7 @@ All under `/api-frontdesk`, with the Bearer token.
 | `POST /assign-parcels`, `POST /parcel/picked-up` | 409 while the parcel is going back |
 | `GET /parcels/home-delivery` | Leaves the parcel out |
 | Customer delivery booking | Refused for the parcel |
+| Driver fee lines (handoff M3) | `READY` once the parcel is back with the sender |
 
 **This is not optional.** Without it, a parcel could be sent back to the sender and out with a rider at the same time.
 
@@ -73,15 +75,12 @@ All under `/api-frontdesk`, with the Bearer token.
 4. **A return is never a delivery.** The parcel doesn't become `delivered` or `pickedUp`.
 5. **"Deliver again" clears the parcel's flag, not the rider's record.** The failed assignment stays as it is.
 6. **Any front desk or manager account can start a return.** No approval step.
+7. **The driver who first brought the parcel in is still paid** (decided by the business). This changes one Driver Payments rule: see spec section 7.
+8. **The sender gets a text when the parcel is ready to collect, and it says why it came back** (decided by the business). See spec section 8.
 
-## 5. Questions for the business
+## 5. Not covered
 
-The app works without these answers. Please don't build either one until alof confirms.
-
-1. **Is the driver who first brought the parcel in still paid?** Today a parcel with `returned: true` makes the driver's line `NOT_PAYABLE` (handoff M3). The app leaves Driver Payments as it is.
-2. **Should the sender get a text** when the parcel is ready for them? Suggested wording is in spec section 7.
-
-The app also doesn't record what the driver taking the parcel back is paid.
+The app doesn't record what the driver taking the parcel back is paid.
 
 ## 6. How to tell us it's ready
 

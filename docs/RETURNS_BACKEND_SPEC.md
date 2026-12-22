@@ -2,7 +2,7 @@
 
 For the backend developer. This spec covers the server side of the Returns page (`/parcel/returns` and `/delivery/returns`). Start with [RETURNS_BACKEND_HANDOVER.md](RETURNS_BACKEND_HANDOVER.md), which gives the order of work.
 
-**Reference implementation.** `src/mocks/returnsMock.ts`. When this document and that file disagree, tell us, so we can fix the wrong one. Section 8 lists what the sample backend leaves out.
+**Reference implementation.** `src/mocks/returnsMock.ts`. When this document and that file disagree, tell us, so we can fix the wrong one. Section 9 lists what the sample backend leaves out.
 
 ---
 
@@ -43,6 +43,7 @@ For the backend developer. This spec covers the server side of the Returns page 
 | `driverName`, `driverPhoneNumber`, `vehicleNumber` | string or null | Set by `send` |
 | `startedAt`, `startedByName` | | |
 | `sentAt`, `arrivedAt`, `closedAt` | number or null | `closedAt` is set on hand-over and on cancel |
+| `senderTextedAt` | number or null | When the "ready to collect" text went out (section 8) |
 | `collectedByName` | string or null | Who took it. Store their phone too |
 | `cancelReason` | string or null | |
 | `history` | list of `{ at, action, byName }` | Oldest first. `action`: `START`, `SEND`, `ARRIVE`, `HAND_OVER`, `CANCEL` |
@@ -154,23 +155,54 @@ Message for 1 and 2: "PF123456 is going back to the sender. Cancel the return fi
 
 **Two people at once.** Check and change the parcel in one transaction, with a row lock or a version check. Otherwise one person can start a return while another assigns the same parcel. Two clicks on the same step must give one change and one 409.
 
-## 7. Messages to the sender (not confirmed yet)
+## 7. Paying the driver who brought the parcel in
 
-Suggested, if the business agrees: when a return becomes `READY_FOR_SENDER`, text the sender once.
+This changes one rule in handoff M3 ("Returned parcels become `NOT_PAYABLE`").
 
-> Hello {senderName}, your parcel {parcelId} has come back and is ready for you at {stationName}. There is nothing to pay.
+| Parcel | Driver's fee line |
+|---|---|
+| Failed delivery, back at the station | `NOT_PAYABLE`, as today |
+| Going back to the sender | No change yet |
+| `HANDED_OVER` to the sender | **`READY`**, with `readyReason: "RETURNED_TO_SENDER"` and `readyAt` = `closedAt` |
 
-## 8. What the sample backend leaves out
+- This applies also when the parcel had a failed delivery first (`returned: true`).
+- A line that is already `PAID` or `ON_HOLD` stays as it is.
+- The company pays. Nothing is collected from the sender.
+
+## 8. The text to the sender
+
+Send it once, when a return becomes `READY_FOR_SENDER`: on `arrive`, or at the start for `COLLECT_HERE`. Send none on `DRIVER`, because the parcel is brought to them.
+
+> Hello {senderName}, your parcel {parcelId} has come back because {reason}. Collect it at {station}. Nothing to pay.
+
+| `reason` on the return | In the text |
+|---|---|
+| Recipient refused the parcel | the recipient refused it |
+| Recipient can't be reached | we could not reach the recipient |
+| Recipient never collected it | the recipient never collected it |
+| Wrong recipient or address | the recipient's details were wrong |
+| Sender asked for it back | you asked for it back |
+| Other | "...has come back for this reason: {note}." |
+
+`{station}` is the receiving station, or the starting station for `COLLECT_HERE`. Port `readyText()` in `returnRules.ts`: the app shows staff the same text before they start the return.
+
+- **Never send the note for the other reasons.** The form tells staff it is for staff only.
+- **A failed text must not undo the step.** Set `senderTextedAt` when it goes out, and leave it `null` if it fails. The app then shows "Text not sent: call the sender".
+
+## 9. What the sample backend leaves out
 
 - Closing the contact centre's open calls to the recipient when a return starts.
 - Refusing the customer's delivery booking on the server. The app only hides the button.
+- Really sending the text. It only sets `senderTextedAt`.
 - Row locking, and the 90-day limit on `GET /returns`.
 - It always acts as Accra Central, so you can't play the other station.
 
-## 9. Done when
+## 10. Done when
 
 - [ ] Every check in `src/mocks/returnsMock.test.ts` holds on the server.
 - [ ] Station A sends a parcel, station B confirms arrival and hands it over, and each gets a 409 when it tries the other's step.
 - [ ] A returning parcel can't be assigned or collected, and can again after a cancel.
 - [ ] Rider figures don't change when a parcel goes back to its sender.
+- [ ] After a handover, the driver who brought the parcel in shows it as ready to be paid.
+- [ ] The sender gets one text, with the reason, when the parcel is ready to collect.
 - [ ] `returnToSender` is on every response in section 2.3.

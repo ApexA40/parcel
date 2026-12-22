@@ -42,6 +42,26 @@ export const RETURN_REASONS = [
     "Other",
 ] as const;
 
+/** The same reasons, worded for the sender's text. "Other" uses the staff note instead. */
+const REASON_FOR_SENDER: Record<string, string> = {
+    "Recipient refused the parcel": "the recipient refused it",
+    "Recipient can't be reached": "we could not reach the recipient",
+    "Recipient never collected it": "the recipient never collected it",
+    "Wrong recipient or address": "the recipient's details were wrong",
+    "Sender asked for it back": "you asked for it back",
+};
+
+/**
+ * The text the sender gets when the parcel is ready to collect, including why it came back. Null when there is
+ * nothing to collect: on the DRIVER route the parcel is brought to them.
+ */
+export const readyText = (r: Pick<ParcelReturn, "route" | "reason" | "note" | "parcelId" | "senderName" | "fromOfficeName" | "toOfficeName">): string | null => {
+    if (r.route === "DRIVER") return null;
+    const station = r.route === "STATION" ? r.toOfficeName : r.fromOfficeName;
+    const why = REASON_FOR_SENDER[r.reason] ? `because ${REASON_FOR_SENDER[r.reason]}` : `for this reason: ${(r.note ?? "").trim().replace(/[.\s]+$/, "")}`;
+    return `Hello ${r.senderName.trim()}, your parcel ${r.parcelId} has come back ${why}. Collect it at ${station}. Nothing to pay.`;
+};
+
 export interface ParcelReturn {
     id: string;
     parcelId: string;
@@ -66,6 +86,8 @@ export interface ParcelReturn {
     sentAt?: number | null;
     arrivedAt?: number | null;
     closedAt?: number | null;
+    /** When the "ready to collect" text went out. Null once ready means it failed, so staff should call. */
+    senderTextedAt?: number | null;
     collectedByName?: string | null;
     cancelReason?: string | null;
     /** Every step so far, oldest first, with who recorded it. */

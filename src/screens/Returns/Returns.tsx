@@ -15,7 +15,7 @@ import { useLocation as useLocations } from "../../contexts/LocationContext";
 import { returnsService } from "../../services/returnsService";
 import { formatPhoneNumber, normalizePhoneNumber, validatePhoneNumber } from "../../utils/dataHelpers";
 import {
-    RETURNS_LIVE, RETURN_EVENT_LABEL, RETURN_REASONS, RETURN_ROUTES, RETURN_STATUS_LABEL, isOpenReturn, matchesReturnSearch, returnActions, sendProblems, startProblems,
+    RETURNS_LIVE, RETURN_EVENT_LABEL, RETURN_REASONS, RETURN_ROUTES, RETURN_STATUS_LABEL, isOpenReturn, matchesReturnSearch, readyText, returnActions, sendProblems, startProblems,
     type ParcelReturn, type ReturnAction, type ReturnCandidate, type ReturnRoute, type ReturnStatus,
 } from "../../utils/returnRules";
 import { Btn, Card, Empty, ErrorNote, Field, Input, Loading, Modal, Pill, Select, Table, TextArea, dayTime, useLoad, useSubmit, type Tone } from "../Fleet/fleetUi";
@@ -130,6 +130,7 @@ const ReturnsPage = () => {
                                     <td className="px-3 py-2">
                                         <Pill tone={TONE[r.status]}>{RETURN_STATUS_LABEL[r.status]}</Pill>
                                         <div className="mt-0.5 text-xs text-[#6b7280]">{dayTime(r.closedAt ?? r.arrivedAt ?? r.sentAt ?? r.startedAt)}{r.collectedByName ? ` · taken by ${r.collectedByName}` : ""}{r.cancelReason ? ` · ${r.cancelReason}` : ""}</div>
+                                        {r.status === "READY_FOR_SENDER" && <div className={`text-xs ${r.senderTextedAt ? "text-[#6b7280]" : "font-semibold text-red-600"}`}>{r.senderTextedAt ? `Sender texted ${dayTime(r.senderTextedAt)}` : "Text not sent: call the sender"}</div>}
                                     </td>
                                     <td className="whitespace-nowrap px-3 py-2 text-right">
                                         <div className="flex justify-end gap-2">
@@ -180,6 +181,11 @@ const StartDialog = ({ parcel, officeId, onClose, onDone }: { parcel: StartParce
         const input = { parcelId: parcel.parcelId, ...f, toOfficeId: f.route === "STATION" ? f.toOfficeId : undefined, senderPhoneNumber: normalizePhoneNumber(f.senderPhoneNumber) };
         if (await run(() => returnsService.start(input), showToast, `${parcel.parcelId} is going back to the sender`)) onDone();
     };
+    // What the sender will read, once there is enough to write it.
+    const from = stations.find((s) => s.id === officeId)?.name ?? "this station";
+    const to = stations.find((s) => s.id === f.toOfficeId)?.name;
+    const text = f.route && f.reason && f.senderName.trim() && (f.reason !== "Other" || f.note.trim()) && (f.route !== "STATION" || to)
+        ? readyText({ route: f.route, reason: f.reason, note: f.note, parcelId: parcel.parcelId, senderName: f.senderName, fromOfficeName: from, toOfficeName: to }) : null;
     return (
         <Modal title="Return to sender" subtitle={`${parcel.parcelId} · was for ${parcel.receiverName || "an unnamed recipient"}`} onClose={onClose}
             footer={<><Btn kind="outline" onClick={onClose}>Cancel</Btn><Btn onClick={save} disabled={busy}>{busy ? "Saving…" : "Start return"}</Btn></>}>
@@ -188,7 +194,7 @@ const StartDialog = ({ parcel, officeId, onClose, onDone }: { parcel: StartParce
                 <Field label="Why is it going back?" error={errors.reason}>
                     <Select value={f.reason} onChange={(e) => set({ reason: e.target.value })}><option value="">Choose a reason…</option>{RETURN_REASONS.map((r) => <option key={r}>{r}</option>)}</Select>
                 </Field>
-                <Field label={f.reason === "Other" ? "What happened?" : "Note (optional)"} error={errors.note}><TextArea rows={2} value={f.note} onChange={(e) => set({ note: e.target.value })} /></Field>
+                <Field label={f.reason === "Other" ? "What happened?" : "Note (optional)"} hint={f.reason === "Other" ? "The sender will read this in their text." : "For staff only."} error={errors.note}><TextArea rows={2} value={f.note} onChange={(e) => set({ note: e.target.value })} /></Field>
                 <div className="grid gap-3 sm:grid-cols-2">
                     <Field label="Sender's name" error={errors.senderName}><Input value={f.senderName} onChange={(e) => set({ senderName: e.target.value })} /></Field>
                     <Field label="Sender's phone" error={errors.senderPhoneNumber}><Input value={f.senderPhoneNumber} onChange={(e) => set({ senderPhoneNumber: e.target.value })} /></Field>
@@ -210,6 +216,7 @@ const StartDialog = ({ parcel, officeId, onClose, onDone }: { parcel: StartParce
                         <Select value={f.toOfficeId} onChange={(e) => set({ toOfficeId: e.target.value })}><option value="">Choose a station…</option>{stations.filter((s) => s.id !== officeId).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Select>
                     </Field>
                 )}
+                {text && <div className="rounded-lg bg-gray-50 px-3 py-2 text-sm"><span className="block text-xs text-[#6b7280]">Text to the sender when it's ready to collect</span>{text}</div>}
                 <p className="text-xs text-[#6b7280]">The sender pays nothing. Until you cancel the return, this parcel can't go out with a rider or be collected by the recipient.</p>
             </div>
         </Modal>

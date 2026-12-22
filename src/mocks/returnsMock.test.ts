@@ -94,4 +94,22 @@ describe("returns sample backend", () => {
         expect(sent.history.map((h: any) => h.action)).toEqual(["START", "SEND"]);
         expect(sent.history.every((h: any) => h.byName && h.at)).toBe(true);
     });
+
+    it("texts the sender when the parcel is ready to collect, not before", async () => {
+        const here = (await api.post("/returns", form(free().parcelId, { route: "COLLECT_HERE", toOfficeId: undefined }))).data;
+        expect(here.senderTextedAt).toBeTruthy();
+        const away = (await api.post("/returns", form(free().parcelId))).data;
+        expect(away.senderTextedAt).toBeFalsy();
+    });
+
+    it("still owes the driver who brought the parcel in, once it's back with the sender", async () => {
+        const { DRIVER_ASSIGNMENTS } = await import("./mockData");
+        const p = PARCELS.find((x) => x.officeId === HOME && !x.delivered && !x.pickedUp && !x.parcelAssigned && !x.returnToSender && DRIVER_ASSIGNMENTS.some((d) => d.parcelId === x.parcelId));
+        const line = async () => (await api.get("/driver-trips", { params: { from: 0, to: Date.now() + 864e5, size: 500 } })).data
+            .flatMap((t: any) => t.lines).find((l: any) => l.parcelId === p.parcelId);
+        const r = (await api.post("/returns", form(p.parcelId, { route: "COLLECT_HERE", toOfficeId: undefined }))).data;
+        expect((await line()).state).not.toBe("READY");
+        await api.post(`/returns/${r.id}/hand-over`, { collectedByName: "Ama", collectedByPhone: "+233241234567" });
+        expect(await line()).toMatchObject({ state: "READY", readyReason: "RETURNED_TO_SENDER" });
+    });
 });

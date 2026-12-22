@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isReturnToSender, matchesReturnSearch, returnActions, returnLabel, startBlocker, startProblems, type ReturnRoute, type ReturnStatus } from "./returnRules";
+import { isReturnToSender, matchesReturnSearch, readyText, RETURN_REASONS, returnActions, returnLabel, startBlocker, startProblems, type ReturnRoute, type ReturnStatus } from "./returnRules";
 import { AUDIENCE_CATEGORIES } from "./smsAudience";
 import { enrichParcel, getAmountToPay, isParcelDeliverable } from "../screens/CustomerParcelHub/trackParcelUtils";
 
@@ -82,4 +82,19 @@ describe("search on the Returns page", () => {
         for (const q of ["", "2427", "yaw", "0269460417", "+233 26 946 0417"]) expect(matchesReturnSearch(q, fields)).toBe(true);
         for (const q of ["Kofi", "0241111111"]) expect(matchesReturnSearch(q, fields)).toBe(false);
     });
+});
+
+describe("the text to the sender", () => {
+    const r = { route: "STATION" as const, reason: "Recipient refused the parcel", note: "rude on the phone", parcelId: "PF1", senderName: "Yaw Addo", fromOfficeName: "Accra Central", toOfficeName: "Kumasi" };
+    it("says why it came back and where to collect it, and keeps the staff note out", () => {
+        expect(readyText(r)).toBe("Hello Yaw Addo, your parcel PF1 has come back because the recipient refused it. Collect it at Kumasi. Nothing to pay.");
+        expect(readyText({ ...r, route: "COLLECT_HERE" })).toContain("Collect it at Accra Central");
+    });
+    it("uses the note only for Other", () => {
+        expect(readyText({ ...r, reason: "Other", note: "The box was wet. " })).toContain("has come back for this reason: The box was wet. Collect");
+    });
+    it("has wording for every reason", () => {
+        RETURN_REASONS.filter((x) => x !== "Other").forEach((reason) => expect(readyText({ ...r, reason })).toMatch(/come back because \w+/));
+    });
+    it("is not sent when a driver brings the parcel to them", () => expect(readyText({ ...r, route: "DRIVER" })).toBeNull());
 });

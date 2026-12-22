@@ -4,7 +4,7 @@
  */
 import { validatePhoneNumber } from "../utils/dataHelpers";
 import {
-    isReturnToSender, returnActions, sendProblems, startBlocker, startProblems,
+    isReturnToSender, readyText, returnActions, sendProblems, startBlocker, startProblems,
     type ParcelReturn, type ReturnAction, type ReturnCandidate,
 } from "../utils/returnRules";
 
@@ -38,6 +38,8 @@ export const registerReturns = (on: On, ctx: Ctx) => {
         if (p) Object.assign(p, { returnToSender: r.status === "CANCELLED" ? null : { returnId: r.id, status: r.status }, updatedAt: Date.now() });
         return r;
     };
+    /** The real server sends readyText(r) by SMS here. A failed text must not undo the step. */
+    const textSender = (r: ParcelReturn, at = Date.now()) => { if (r.status === "READY_FOR_SENDER" && readyText(r)) r.senderTextedAt = at; return r; };
     const log = (r: ParcelReturn, action: ReturnAction, at = Date.now()) => { r.history.push({ at, action, byName: "Akosua Boateng" }); return r; };
     let n = 0;
     const create = (p: any, over: Partial<ParcelReturn>): ParcelReturn => {
@@ -62,7 +64,7 @@ export const registerReturns = (on: On, ctx: Ctx) => {
             startedAt, sentAt: startedAt + 2 * HOUR, arrivedAt: i === 0 ? null : startedAt + 9 * HOUR,
         });
         log(r, "SEND", r.sentAt!);
-        if (r.arrivedAt) log(r, "ARRIVE", r.arrivedAt);
+        if (r.arrivedAt) textSender(log(r, "ARRIVE", r.arrivedAt), r.arrivedAt);
     });
 
     /** Finds the return and checks this station may take the step now. */
@@ -106,12 +108,12 @@ export const registerReturns = (on: On, ctx: Ctx) => {
         if (Object.keys(problems).length) fail(400, "Check the highlighted fields", problems);
         Object.assign(p, { senderName: body.senderName.trim(), senderPhoneNumber: body.senderPhoneNumber });
         const here = body.route === "COLLECT_HERE";
-        return create(p, {
+        return textSender(create(p, {
             route: body.route, reason: body.reason, note: body.note?.trim() || null, 
             toOfficeId: body.route === "STATION" ? body.toOfficeId : null, toOfficeName: body.route === "STATION" ? office(body.toOfficeId)!.name : null,
             // Nothing has to travel when the sender comes here, so it's ready straight away.
             status: here ? "READY_FOR_SENDER" : "WAITING_TO_LEAVE",
-        });
+        }));
     });
 
     on("post", /^\/api-frontdesk\/returns\/([^/]+)\/send$/, ({ match, body }) => {
@@ -123,7 +125,7 @@ export const registerReturns = (on: On, ctx: Ctx) => {
     });
 
     on("post", /^\/api-frontdesk\/returns\/([^/]+)\/arrive$/, ({ match }) =>
-        sync(log(Object.assign(step(match[1], "ARRIVE"), { status: "READY_FOR_SENDER", arrivedAt: Date.now() }), "ARRIVE")));
+        sync(textSender(log(Object.assign(step(match[1], "ARRIVE"), { status: "READY_FOR_SENDER", arrivedAt: Date.now() }), "ARRIVE"))));
 
     on("post", /^\/api-frontdesk\/returns\/([^/]+)\/hand-over$/, ({ match, body }) => {
         const r = step(match[1], "HAND_OVER");

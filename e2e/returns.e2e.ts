@@ -53,6 +53,7 @@ test("starting from Parcel Search changes the parcel's status there", async ({ p
 
     await page.getByLabel("Why is it going back?").selectOption("Sender asked for it back");
     await page.getByText("Sender collects it here").click();
+    await expect(page.getByText("has come back because you asked for it back. Collect it at Accra Central.")).toBeVisible();
     await page.getByRole("button", { name: "Start return" }).click();
     await expect(page.getByRole("row").filter({ hasText: id }).getByText("Ready for the sender")).toBeVisible();
 

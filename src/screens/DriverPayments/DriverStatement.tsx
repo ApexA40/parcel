@@ -174,7 +174,7 @@ export const DriverStatement = ({ driverId, canManage, station, onChanged }: Pro
                                                 <td className="py-2 text-neutral-700">{l.receiverName || "-"}</td>
                                                 <td className="py-2">
                                                     <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${STATE_CHIP[l.state]}`}>
-                                                        {STATE_LABEL[l.state]}{l.state === "READY" && l.readyReason ? ` · ${l.readyReason.toLowerCase().replace("_", " ")}` : ""}{l.state === "WAITING" && l.shelfName ? ` · shelf ${l.shelfName}` : ""}{l.state === "ON_HOLD" && l.holdReason ? ` · ${l.holdReason}` : ""}
+                                                        {STATE_LABEL[l.state]}{l.state === "READY" && l.readyReason ? ` · ${l.readyReason.toLowerCase().replace(/_/g, " ")}` : ""}{l.state === "WAITING" && l.shelfName ? ` · shelf ${l.shelfName}` : ""}{l.state === "ON_HOLD" && l.holdReason ? ` · ${l.holdReason}` : ""}
                                                     </span>
                                                 </td>
                                                 <td className="py-2 text-right tabular-nums">{(l.amount || 0).toFixed(2)}</td>
